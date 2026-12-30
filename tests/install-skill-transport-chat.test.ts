@@ -48,6 +48,7 @@ describe("executeInstallSkillTransportChat", () => {
     await fs.writeFile(path.join(bundledRoot, "VERSION"), "1.0.0\n");
     await fs.writeFile(path.join(bundledRoot, "SKILL.md"), "# skill\n");
     await fs.writeFile(path.join(bundledRoot, "scripts", "run.sh"), "#!/bin/sh\n");
+    await fs.writeFile(path.join(bundledRoot, "scripts", "run.py"), "#!/usr/bin/env python3\n");
     savedPlatform = process.platform;
     Object.defineProperty(process, "platform", { value: "linux", configurable: true });
     const vscode = await import("vscode");
@@ -131,6 +132,10 @@ describe("executeInstallSkillTransportChat", () => {
     expect(showErrorMessageMock).not.toHaveBeenCalled();
     expect(showInformationMessageMock).toHaveBeenCalled();
     await expect(fs.access(path.join(target, "SKILL.md"))).resolves.toBeUndefined();
+    if (savedPlatform !== "win32") {
+      const scriptStat = await fs.stat(path.join(target, "scripts", "run.py"));
+      expect(scriptStat.mode & 0o111).toBe(0o111);
+    }
   });
 
   it("(e) missing bundled VERSION shows error", async () => {

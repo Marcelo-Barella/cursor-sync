@@ -174,8 +174,7 @@ def cursor_running() -> bool:
     probes: list[list[str]] = [
         ["pgrep", "-x", "cursor"],
         ["pgrep", "-f", "cursor.AppImage"],
-        ["pgrep", "-f", "Cursor.app/Contents/MacOS/Cursor"],
-        ["pgrep", "-f", "/MacOS/Cursor"],
+        ["pgrep", "-f", r"/Cursor[^/]*\.app/Contents/MacOS/Cursor"],
     ]
     for cmd in probes:
         try:

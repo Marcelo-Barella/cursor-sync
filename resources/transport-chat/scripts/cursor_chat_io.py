@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 import subprocess
 
 from cursor_chat_io_common import *
+from cursor_chat_io_common import __getattr__
 from cursor_chat_io_bundle import *
 from cursor_chat_io_import import *
 from cursor_chat_io_cli import main
