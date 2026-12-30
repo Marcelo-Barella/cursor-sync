@@ -176,8 +176,11 @@ def resolve_folder_path(folder: str) -> str:
 def long_path(path: Path) -> Path:
     """Opt in to extended-length paths where Windows would apply the 260 character limit."""
     text = os.path.abspath(path)
-    if not is_windows() or len(text) < 248 or text.startswith("\\\\"):
+    if not is_windows() or len(text) < 248 or text.startswith("\\\\?\\"):
         return path
+    if text.startswith("\\\\"):
+        rest = text[2:].lstrip("\\")
+        return Path("\\\\?\\UNC\\" + rest)
     return Path("\\\\?\\" + text)
 
 
