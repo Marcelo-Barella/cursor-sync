@@ -101,6 +101,7 @@ export async function ensurePythonReady(): Promise<string> {
     pythonLauncherArgs,
     pythonVersionOutputIndicatesPython3,
     registerConfiguredAbsolutePythonPath,
+    registerSelectedPythonCommand,
     spawnSyncCapture,
   } = await import("./os-runtime.js");
   const candidates = configured ? [configured] : pythonCommandCandidates();
@@ -114,6 +115,7 @@ export async function ensurePythonReady(): Promise<string> {
         res.status === 0 &&
         pythonVersionOutputIndicatesPython3(res.stdout, res.stderr)
       ) {
+        registerSelectedPythonCommand(cand);
         pythonInterpreterMemo = cand;
         return cand;
       }

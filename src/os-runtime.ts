@@ -315,8 +315,20 @@ export function pythonCommandCandidates(): string[] {
 }
 
 let win32DefaultPython: string | undefined;
+let selectedPythonCommand: string | undefined;
+
+export function registerSelectedPythonCommand(command: string): void {
+  selectedPythonCommand = command.trim();
+}
+
+export function clearSelectedPythonCommand(): void {
+  selectedPythonCommand = undefined;
+}
 
 function defaultPythonCommand(): string {
+  if (selectedPythonCommand) {
+    return selectedPythonCommand;
+  }
   if (!isWin32Platform()) {
     return "python3";
   }
