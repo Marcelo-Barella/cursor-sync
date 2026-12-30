@@ -39,7 +39,11 @@ import {
   wasAppConfigsLogoutAbort,
 } from "./app-session-coordination.js";
 import type { E2eConfigsManifestPayload } from "./e2e/manifest-payload.js";
-import { generateExtensionsJson } from "./extensions.js";
+import { applySyncedExtensionList, generateExtensionsJson } from "./extensions.js";
+import {
+  PULL_OVERWRITE_PICKER_PLACEHOLDER,
+  withoutGeneratedSyncArtifacts,
+} from "./sync-generated-artifacts.js";
 import { addSyncHistoryEntry, getLogger } from "./diagnostics.js";
 import {
   formatPullEmptyToast,
@@ -74,7 +78,10 @@ import {
   perFileHeldReasonForKey,
   type PullSkipReasonOverrides,
 } from "./app-storage-delete-guard.js";
-import { shouldRecordConflictWarning } from "./app-storage-conflict-dedupe.js";
+import {
+  clearConflictWarningIfResolved,
+  shouldRecordConflictWarning,
+} from "./app-storage-conflict-dedupe.js";
 import {
   assertSafeLocalDeleteTarget,
   assertSafePullTarget,
@@ -91,6 +98,7 @@ import {
   clearSyncDeclines,
   filterPushKeysRespectingDeclines,
   loadSyncDeclineStore,
+  pullDeclineBlocksRemote,
   pruneResolvedDeclines,
   recordDeclinedLocalDelete,
   recordDeclinedPullOverwrite,
@@ -150,6 +158,7 @@ export interface AppConfigsPayloadV1 {
 
 export interface AppConfigsResponse {
   payload: AppConfigsPayloadV1 | null;
+  manifestCiphertext?: string | null;
   updated_at: string;
 }
 
@@ -869,7 +878,52 @@ export type AppStorageSyncAction =
   | { action: "baseline_refresh"; keys: string[] }
   | { action: "error"; reason: string };
 
+type PlanRemoteManifest =
+  | { kind: "files"; files: Manifest["files"] }
+  | { kind: "empty" }
+  | { kind: "locked"; message: string };
+
+async function readPlanRemoteManifest(
+  context: vscode.ExtensionContext,
+  response: AppConfigsResponse
+): Promise<PlanRemoteManifest> {
+  if (response.manifestCiphertext) {
+    const e2e = await requireE2eUnlocked(context);
+    if (!isE2eDekUnlocked(e2e)) {
+      return {
+        kind: "locked",
+        message: e2e.ok ? "Unlock sync encryption first." : e2e.message,
+      };
+    }
+    const decrypted = decryptManifestPayload(
+      e2e.dek,
+      e2e.userId,
+      e2e.keyVersion,
+      response.manifestCiphertext
+    );
+    return { kind: "files", files: withoutGeneratedSyncArtifacts(decrypted.manifest.files) };
+  }
+  if (response.payload && isAppConfigsPayloadV1(response.payload)) {
+    return {
+      kind: "files",
+      files: withoutGeneratedSyncArtifacts(response.payload.manifest.files),
+    };
+  }
+  return { kind: "empty" };
+}
+
 export async function determineAppStorageSyncAction(
+  context: vscode.ExtensionContext,
+  options?: { trigger?: AppConfigsSyncTrigger }
+): Promise<AppStorageSyncAction> {
+  const result = await decideAppStorageSyncAction(context, options);
+  if (result.action !== "conflict" && result.action !== "error" && result.action !== "blocked") {
+    clearConflictWarningIfResolved();
+  }
+  return result;
+}
+
+async function decideAppStorageSyncAction(
   context: vscode.ExtensionContext,
   options?: { trigger?: AppConfigsSyncTrigger }
 ): Promise<AppStorageSyncAction> {
@@ -902,7 +956,11 @@ export async function determineAppStorageSyncAction(
   const localScan = await scanLocalAppConfigFiles(context, baseline);
   let localChecksums = { ...localScan.checksums };
 
-  if (!response.payload || !isAppConfigsPayloadV1(response.payload)) {
+  const remoteManifest = await readPlanRemoteManifest(context, response);
+  if (remoteManifest.kind === "locked") {
+    return { action: "blocked", message: remoteManifest.message };
+  }
+  if (remoteManifest.kind === "empty") {
     const build = await buildLocalAppConfigsPayload(context);
     const meaningful = countMeaningfulAppConfigKeys(build.payload);
     if (meaningful === 0) {
@@ -915,7 +973,7 @@ export async function determineAppStorageSyncAction(
   }
 
   const remoteChecksums: Record<string, string> = {};
-  for (const [key, entry] of Object.entries(response.payload.manifest.files)) {
+  for (const [key, entry] of Object.entries(remoteManifest.files)) {
     remoteChecksums[key] = entry.checksum;
   }
 
@@ -1201,9 +1259,15 @@ export async function applyAppStorageBaselineRefresh(
   const localScan = await scanLocalAppConfigFiles(context, baseline);
   const localChecksums = localScan.checksums;
   const response = await fetchAppConfigs(context, { recordAuthFailure: false });
+  const remoteManifest = response
+    ? await readPlanRemoteManifest(context, response)
+    : ({ kind: "empty" } as const);
+  if (remoteManifest.kind === "locked") {
+    return;
+  }
   const remoteChecksums: Record<string, string> = {};
-  if (response?.payload && isAppConfigsPayloadV1(response.payload)) {
-    for (const [key, entry] of Object.entries(response.payload.manifest.files)) {
+  if (remoteManifest.kind === "files") {
+    for (const [key, entry] of Object.entries(remoteManifest.files)) {
       remoteChecksums[key] = entry.checksum;
     }
   }
@@ -1235,7 +1299,8 @@ export async function notifyAppStorageConflicts(
     ? `Scheduled Cursor Sync storage sync skipped: ${keys.length} conflicting file(s) (${preview}${suffix}). Resolve manually.`
     : `Cursor Sync storage conflict on ${keys.length} file(s): ${preview}${suffix}. Nothing was overwritten.`;
   const trigger = options?.trigger ?? (options?.scheduled ? "scheduled" : "syncNow");
-  if (shouldRecordConflictWarning(keys)) {
+  const firstReport = shouldRecordConflictWarning(keys);
+  if (firstReport) {
     await addSyncHistoryEntry(context, {
       timestamp: new Date().toISOString(),
       direction: "pull",
@@ -1247,11 +1312,45 @@ export async function notifyAppStorageConflicts(
       error: message,
     });
   }
-  if (options?.scheduled) {
-    await vscode.window.showWarningMessage(message);
-  } else {
-    await vscode.window.showErrorMessage(message);
+  if (options?.scheduled && !firstReport) {
+    return;
   }
+  const shown = options?.scheduled
+    ? vscode.window.showWarningMessage(message, APP_STORAGE_CONFLICT_REVIEW_PULL, APP_STORAGE_CONFLICT_PUSH_LOCAL)
+    : vscode.window.showErrorMessage(message, APP_STORAGE_CONFLICT_REVIEW_PULL, APP_STORAGE_CONFLICT_PUSH_LOCAL);
+  void Promise.resolve(shown).then((choice) =>
+    resolveAppStorageConflictChoice(context, keys, choice)
+  );
+}
+
+export const APP_STORAGE_CONFLICT_REVIEW_PULL = "Review Pull";
+export const APP_STORAGE_CONFLICT_PUSH_LOCAL = "Push Local";
+
+export async function resolveAppStorageConflictChoice(
+  context: vscode.ExtensionContext,
+  keys: string[],
+  choice: string | undefined
+): Promise<void> {
+  if (choice === APP_STORAGE_CONFLICT_REVIEW_PULL) {
+    const { executePull } = await import("./pull.js");
+    await executePull(context, { keys });
+    return;
+  }
+  if (choice !== APP_STORAGE_CONFLICT_PUSH_LOCAL) {
+    return;
+  }
+  const preview = keys.slice(0, 5).join(", ");
+  const suffix = keys.length > 5 ? ` (+${keys.length - 5} more)` : "";
+  const confirmed = await vscode.window.showWarningMessage(
+    `Replace ${preview}${suffix} in ${syncDestinationLabel("cursor-sync-storage")} with this machine's version? The other device's version will be overwritten.`,
+    { modal: true },
+    APP_STORAGE_CONFLICT_PUSH_LOCAL
+  );
+  if (confirmed !== APP_STORAGE_CONFLICT_PUSH_LOCAL) {
+    return;
+  }
+  const { executePush } = await import("./push.js");
+  await executePush(context, { keys });
 }
 
 function decodePayloadFileContent(
@@ -1298,6 +1397,87 @@ async function resolveRemoteFileContent(
   return decodePayloadFileContent(file, manifestEntry);
 }
 
+async function listKeptLocalPullKeys(
+  context: vscode.ExtensionContext,
+  candidates: Array<{ syncKey: string; localChecksum?: string }>,
+  manifest: Manifest,
+  keyFilter: Set<string> | undefined
+): Promise<string[]> {
+  if (keyFilter || candidates.length === 0) {
+    return [];
+  }
+  const declines = await loadSyncDeclineStore(context);
+  return candidates
+    .filter(
+      (f) =>
+        f.localChecksum !== undefined &&
+        pullDeclineBlocksRemote(declines[f.syncKey], manifest.files[f.syncKey]?.checksum)
+    )
+    .map((f) => f.syncKey);
+}
+
+function notifyKeptLocalPullSkipped(
+  context: vscode.ExtensionContext,
+  destinationLabel: string,
+  keys: string[]
+): void {
+  const preview = keys.slice(0, 3).join(", ");
+  const suffix = keys.length > 3 ? ` (+${keys.length - 3} more)` : "";
+  void Promise.resolve(
+    vscode.window.showInformationMessage(
+      `Pull from ${destinationLabel}: up to date. Kept your local ${preview}${suffix}.`,
+      "Review"
+    )
+  ).then(async (choice) => {
+    if (choice !== "Review") {
+      return;
+    }
+    const { executePull } = await import("./pull.js");
+    await executePull(context, { keys });
+  });
+}
+
+async function applyRemoteExtensionListAfterPull(
+  context: vscode.ExtensionContext,
+  manifest: Manifest,
+  remotePayloadFiles: Record<string, AppConfigsPayloadFile>,
+  e2e: { dek: Buffer; userId: string; keyVersion: number },
+  trigger: AppConfigsSyncTrigger,
+  logger: vscode.OutputChannel
+): Promise<void> {
+  if (trigger === "scheduled") {
+    return;
+  }
+  const manifestEntry = manifest.files[GENERATED_EXTENSIONS_SYNC_KEY];
+  const file = remotePayloadFiles[GENERATED_EXTENSIONS_SYNC_KEY];
+  if (!manifestEntry || !file) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] Pull app configs: remote has no extension list`
+    );
+    return;
+  }
+  try {
+    const content = await resolveRemoteFileContent(
+      context,
+      GENERATED_EXTENSIONS_SYNC_KEY,
+      file,
+      manifestEntry,
+      e2e
+    );
+    if (!content) {
+      logger.appendLine(
+        `[${new Date().toISOString()}] Pull app configs: extension list could not be read from storage`
+      );
+      return;
+    }
+    await applySyncedExtensionList(content.toString("utf-8"), logger);
+  } catch (err) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] Extension list sync failed: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+}
+
 function remoteManifestFilesFromConfigsApi(
   remote: Awaited<ReturnType<typeof fetchConfigsApi>>,
   e2e: { dek: Buffer; userId: string; keyVersion: number }
@@ -1312,10 +1492,10 @@ function remoteManifestFilesFromConfigsApi(
       e2e.keyVersion,
       remote.manifestCiphertext
     );
-    return decrypted.manifest.files;
+    return withoutGeneratedSyncArtifacts(decrypted.manifest.files);
   }
   if (remote.payload && isAppConfigsPayloadV1(remote.payload)) {
-    return remote.payload.manifest.files;
+    return withoutGeneratedSyncArtifacts(remote.payload.manifest.files);
   }
   return {};
 }
@@ -2124,10 +2304,16 @@ export async function executePullAppConfigs(
         e2e.keyVersion,
         remote.manifestCiphertext
       );
-      manifest = decrypted.manifest;
+      manifest = {
+        ...decrypted.manifest,
+        files: withoutGeneratedSyncArtifacts(decrypted.manifest.files),
+      };
       remotePayloadFiles = decrypted.files;
     } else if (remote.payload && isAppConfigsPayloadV1(remote.payload)) {
-      manifest = remote.payload.manifest;
+      manifest = {
+        ...remote.payload.manifest,
+        files: withoutGeneratedSyncArtifacts(remote.payload.manifest.files),
+      };
       remotePayloadFiles = remote.payload.files;
     } else {
       const emptyMsg =
@@ -2317,23 +2503,39 @@ export async function executePullAppConfigs(
     filesToWrite.length = 0;
     filesToWrite.push(...pullWriteCandidates);
 
+    const keptLocalKeys = safeMode
+      ? await listKeptLocalPullKeys(context, filesToWrite, manifest, keyFilter)
+      : [];
+    const skippedKeptLocalKeys =
+      keptLocalKeys.length > 0 && keptLocalKeys.length === filesToWrite.length
+        ? keptLocalKeys
+        : [];
+    if (skippedKeptLocalKeys.length > 0) {
+      logger.appendLine(
+        `[${new Date().toISOString()}] Pull app configs: kept local (declined earlier at same remote version): ${skippedKeptLocalKeys.join(", ")}`
+      );
+      filesToWrite.length = 0;
+    }
+
     const offeredPullKeys = filesToWrite.map((f) => f.syncKey);
     if (safeMode && filesToWrite.length > 0) {
+      const keptLocalKeySet = new Set(keptLocalKeys);
       const items = filesToWrite.map((f) => ({
         label: f.syncKey,
-        picked: pullOverwriteShouldBePreselected(
-          f.syncKey,
-          pullBaseline,
-          f.localChecksum,
-          pullLocalScan,
-          manifest.files[f.syncKey]?.checksum
-        ),
+        picked:
+          !keptLocalKeySet.has(f.syncKey) &&
+          pullOverwriteShouldBePreselected(
+            f.syncKey,
+            pullBaseline,
+            f.localChecksum,
+            pullLocalScan,
+            manifest.files[f.syncKey]?.checksum
+          ),
       }));
       const selected = await vscode.window.showQuickPick(items, {
         canPickMany: true,
         title: "Cursor Sync storage: files to overwrite",
-        placeHolder:
-          "Checked files will overwrite local copies. Uncheck local-only edits to keep.",
+        placeHolder: PULL_OVERWRITE_PICKER_PLACEHOLDER,
       });
 
       if (!selected) {
@@ -2531,6 +2733,8 @@ export async function executePullAppConfigs(
         } else {
           vscode.window.showInformationMessage(emptyMsg);
         }
+      } else if (trigger === "manual" && skippedKeptLocalKeys.length > 0) {
+        notifyKeptLocalPullSkipped(context, destinationLabel, skippedKeptLocalKeys);
       } else if (trigger === "manual") {
         vscode.window.showInformationMessage(
           `Pull from ${destinationLabel}: up to date.`
@@ -2538,6 +2742,14 @@ export async function executePullAppConfigs(
       }
       logger.appendLine(
         `[${new Date().toISOString()}] Pull app configs succeeded: 0 files`
+      );
+      await applyRemoteExtensionListAfterPull(
+        context,
+        manifest,
+        remotePayloadFiles,
+        e2e,
+        trigger,
+        logger
       );
       return "success";
     }
@@ -2822,6 +3034,14 @@ export async function executePullAppConfigs(
     if (pullPartial && totalPulled === 0) {
       return "failure";
     }
+    await applyRemoteExtensionListAfterPull(
+      context,
+      manifest,
+      remotePayloadFiles,
+      e2e,
+      trigger,
+      logger
+    );
     if (pullPartial) {
       return "partial";
     }

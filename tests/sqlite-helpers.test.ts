@@ -116,7 +116,7 @@ describe("querySqliteRowsImpl", () => {
 });
 
 describe("runSqliteQuery python fallback", () => {
-  it("returns ItemTable BLOB values as hex when sqlite3 CLI is missing", async () => {
+  it("returns UTF-8 ItemTable BLOB values as text, like the sqlite3 CLI, when sqlite3 CLI is missing", async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-sql-"));
     const dbPath = path.join(tmpDir, "state.vscdb");
     const sql =
@@ -150,10 +150,11 @@ describe("runSqliteQuery python fallback", () => {
     expect(rows).toHaveLength(1);
     const raw = rows[0]?.value;
     expect(typeof raw).toBe("string");
-    expect(raw).toMatch(/^[0-9a-f]+$/i);
+    expect(JSON.parse(String(raw))).toEqual({
+      allComposers: [{ composerId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", name: "keep" }],
+    });
 
-    const decoded = Buffer.from(String(raw), "hex").toString("utf-8");
-    const merged = mergeComposerHeadersChain(decoded, [
+    const merged = mergeComposerHeadersChain(String(raw), [
       {
         allComposers: [
           {

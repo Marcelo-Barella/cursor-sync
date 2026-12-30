@@ -34,6 +34,7 @@ import {
   resolveTransportChatScript,
   runPythonBundleInspect,
   runPythonDiskImport,
+  summarizePythonFailureOutput,
 } from "./chat-transport-scripts.js";
 import {
   formatVerifyCheckLine,
@@ -427,7 +428,7 @@ export async function restoreChatBundle(
     emitChatImportProgress({ conversationId, phase: "A", step: "python-disk-import-done", ok: diskOutcome.ok });
     if (!diskOutcome.ok) {
       throw new Error(
-        `Disk import failed (transport-chat): exit ${diskOutcome.exitCode}. ${diskOutcome.stderr.trim() || diskOutcome.stdout.trim()}`
+        `Disk import failed (transport-chat): exit ${diskOutcome.exitCode}. ${summarizePythonFailureOutput(diskOutcome.stderr, diskOutcome.stdout)}`
       );
     }
     transcriptsWritten = remappedBundle.transcriptFiles.length;
@@ -613,6 +614,7 @@ export async function restoreChatBundle(
 
   const result: LoadChatResult = {
     conversationId,
+    title: workingBundle.title,
     transcriptsWritten,
     storeWritten,
     storeWorkspaceKey,

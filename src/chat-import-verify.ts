@@ -4,6 +4,7 @@ import type { ChatBundle } from "./chat-persistence.js";
 import { resolveActivationDir } from "./chat-import-activate.js";
 import type { WorkspaceContext } from "./chat-workspace-context.js";
 import { sidebarSnapshotHasComposerData } from "./chat-partial-state.js";
+import { composerStateValueText } from "./composer-merge.js";
 import { USER_LABEL_DOT_CURSOR_CHATS } from "./paths.js";
 import { resolveExtensionSyncRoots } from "./sync-roots.js";
 import { __chatPersistenceInternals } from "./transcripts.js";
@@ -99,7 +100,7 @@ async function readComposerHeaderEntry(
   if (rows.length === 0) {
     return null;
   }
-  const raw = rows[0]?.value;
+  const raw = composerStateValueText(rows[0]?.value);
   let data: unknown = raw;
   if (typeof raw === "string") {
     try {
@@ -180,7 +181,7 @@ async function composerDataHasConversationKey(
   if (rows.length === 0) {
     return false;
   }
-  const raw = rows[0]?.value;
+  const raw = composerStateValueText(rows[0]?.value);
   let data: unknown = raw;
   if (typeof raw === "string") {
     try {

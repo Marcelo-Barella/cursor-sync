@@ -10,7 +10,11 @@ import { resolveSyncRoots, syncKeyToGistFileName } from "./paths.js";
 import { computeChecksum } from "./packaging.js";
 import { detectConflicts, clearConflicts, getResolutionForKey } from "./conflicts.js";
 import { createBackup, rollbackFromBackup, pruneOldBackups } from "./rollback.js";
-import { findMissingExtensions, findExtraExtensions } from "./extensions.js";
+import { applySyncedExtensionList } from "./extensions.js";
+import {
+  PULL_OVERWRITE_PICKER_PLACEHOLDER,
+  withoutGeneratedSyncArtifacts,
+} from "./sync-generated-artifacts.js";
 import { updateStatusBar } from "./statusbar.js";
 import { refreshSyncStatusBar } from "./sync-status-bar.js";
 import {
@@ -53,6 +57,67 @@ export type ExecutePullResult =
 
 export function executePullSucceeded(result: ExecutePullResult): boolean {
   return result.status === "success";
+}
+
+function remoteChangedKeys(
+  keys: string[],
+  remoteChecksums: Record<string, string>,
+  syncState: SyncState | undefined
+): string[] {
+  return keys.filter((key) => remoteChecksums[key] !== syncState?.remoteChecksums[key]);
+}
+
+function logKeptLocal(logger: vscode.OutputChannel, keptLocalKeys: string[]): void {
+  if (keptLocalKeys.length === 0) {
+    return;
+  }
+  logger.appendLine(
+    `[${new Date().toISOString()}] Pull kept local: ${keptLocalKeys.join(", ")}; sync leaves these alone and reports a conflict if they are edited before the next pull`
+  );
+}
+
+async function saveKeptLocalOnly(
+  context: vscode.ExtensionContext,
+  syncState: SyncState | undefined,
+  remoteChecksums: Record<string, string>,
+  keptLocalKeys: string[],
+  logger: vscode.OutputChannel
+): Promise<void> {
+  if (!syncState || keptLocalKeys.length === 0) {
+    return;
+  }
+  await saveSyncState(context, {
+    ...syncState,
+    keptLocalRemoteChecksums: nextKeptLocalRemoteChecksums(
+      syncState.keptLocalRemoteChecksums,
+      remoteChecksums,
+      keptLocalKeys,
+      []
+    ),
+  });
+  logKeptLocal(logger, keptLocalKeys);
+}
+
+export function nextKeptLocalRemoteChecksums(
+  previous: Record<string, string> | undefined,
+  remoteChecksums: Record<string, string>,
+  keptLocalKeys: string[],
+  settledKeys: string[]
+): Record<string, string> | undefined {
+  const settled = new Set(settledKeys);
+  const next: Record<string, string> = {};
+  for (const [key, checksum] of Object.entries(previous ?? {})) {
+    if (!settled.has(key) && remoteChecksums[key] === checksum) {
+      next[key] = checksum;
+    }
+  }
+  for (const key of keptLocalKeys) {
+    const checksum = remoteChecksums[key];
+    if (checksum !== undefined) {
+      next[key] = checksum;
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
 }
 
 export async function executePull(
@@ -309,7 +374,8 @@ async function doPull(
     if (!manifestJson) {
       throw new Error("missing manifest");
     }
-    manifest = JSON.parse(manifestJson) as Manifest;
+    const parsed = JSON.parse(manifestJson) as Manifest;
+    manifest = { ...parsed, files: withoutGeneratedSyncArtifacts(parsed.files) };
   } catch {
     const invalidManifestMessage = "Pull failed: invalid manifest.json.";
     void showSyncFailureWithDebug(
@@ -355,13 +421,21 @@ async function doPull(
 
   const roots = resolveSyncRoots(nodePlatform(), context);
   const filesToWrite: Array<{ absolutePath: string; syncKey: string; content: Buffer }> = [];
+  const keepLocalResolvedKeys: string[] = [];
+  const heldKeptLocalKeys: string[] = [];
+  const keptLocalRemote = syncState?.keptLocalRemoteChecksums ?? {};
+  const isKeptLocal = (syncKey: string): boolean =>
+    keptLocalRemote[syncKey] !== undefined && keptLocalRemote[syncKey] === remoteChecksums[syncKey];
 
   for (const [syncKey, manifestEntry] of Object.entries(manifest.files)) {
-    if (conflicts.length > 0) {
-      const resolution = getResolutionForKey(syncKey);
-      if (resolution === "keepLocal") {
-        continue;
-      }
+    const resolution = getResolutionForKey(syncKey);
+    if (resolution === "keepLocal") {
+      keepLocalResolvedKeys.push(syncKey);
+      continue;
+    }
+    if (trigger !== "manual" && resolution !== "keepRemote" && isKeptLocal(syncKey)) {
+      heldKeptLocalKeys.push(syncKey);
+      continue;
     }
 
     const absolutePath = syncKeyToAbsolutePath(syncKey, roots);
@@ -397,31 +471,57 @@ async function doPull(
 
   const config = vscode.workspace.getConfiguration("cursorSync");
   const safeMode = config.get<boolean>("safeMode") ?? true;
+  const keptLocalKeys: string[] = [];
 
   if (trigger === "manual" && safeMode && filesToWrite.length > 0) {
     const items = filesToWrite.map((f) => ({
       label: f.syncKey,
-      picked: true,
+      picked: !isKeptLocal(f.syncKey) || getResolutionForKey(f.syncKey) === "keepRemote",
     }));
     const selected = await vscode.window.showQuickPick(items, {
       canPickMany: true,
       title: "Files to overwrite",
-      placeHolder: "Deselect files you do not want to overwrite",
+      placeHolder: PULL_OVERWRITE_PICKER_PLACEHOLDER,
     });
 
     if (!selected) {
       logger.appendLine(`[${new Date().toISOString()}] Pull cancelled by user`);
+      await saveKeptLocalOnly(
+        context,
+        syncState,
+        remoteChecksums,
+        remoteChangedKeys(
+          filesToWrite.map((f) => f.syncKey),
+          remoteChecksums,
+          syncState
+        ),
+        logger
+      );
       sendEvent(context, "sync_failed", { direction: "pull", reason: "cancelled", trigger });
       return false;
     }
 
     const selectedKeys = new Set(selected.map((s) => s.label));
+    keptLocalKeys.push(
+      ...remoteChangedKeys(
+        filesToWrite.filter((f) => !selectedKeys.has(f.syncKey)).map((f) => f.syncKey),
+        remoteChecksums,
+        syncState
+      )
+    );
     const filtered = filesToWrite.filter((f) => selectedKeys.has(f.syncKey));
     filesToWrite.length = 0;
     filesToWrite.push(...filtered);
   }
 
+  if (heldKeptLocalKeys.length > 0) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] Pull left kept-local files alone (${trigger}): ${heldKeptLocalKeys.join(", ")}`
+    );
+  }
+
   if (filesToWrite.length === 0) {
+    await saveKeptLocalOnly(context, syncState, remoteChecksums, keptLocalKeys, logger);
     if (trigger === "manual") {
       vscode.window.showInformationMessage(formatPullEmptyToast("github-gist"));
     }
@@ -496,9 +596,16 @@ async function doPull(
     gistId: syncState?.gistId || gistId,
     localChecksums: { ...(syncState?.localChecksums || {}), ...newLocalChecksums },
     remoteChecksums: remoteChecksums,
+    keptLocalRemoteChecksums: nextKeptLocalRemoteChecksums(
+      syncState?.keptLocalRemoteChecksums,
+      remoteChecksums,
+      keptLocalKeys,
+      [...filesToWrite.map((f) => f.syncKey), ...keepLocalResolvedKeys]
+    ),
   };
+  logKeptLocal(logger, keptLocalKeys);
   await saveSyncState(context, newState);
-  clearConflicts();
+  clearConflicts(new Set(Object.keys(newState.keptLocalRemoteChecksums ?? {})));
 
   await addSyncHistoryEntry(context, {
     timestamp: new Date().toISOString(),
@@ -541,8 +648,6 @@ function syncKeyToAbsolutePath(
   return undefined;
 }
 
-const CONCURRENT_INSTALLS = 2;
-
 async function syncExtensionsAfterPull(
   gistFiles: Record<string, { content: string }>,
   logger: vscode.OutputChannel
@@ -551,73 +656,5 @@ async function syncExtensionsAfterPull(
   if (!extFile) {
     return;
   }
-
-  let entries: Array<{ id: string; version: string }>;
-  try {
-    entries = JSON.parse(extFile.content) as Array<{ id: string; version: string }>;
-  } catch {
-    return;
-  }
-
-  const config = vscode.workspace.getConfiguration("cursorSync");
-  const autoInstall = config.get<boolean>("syncExtensions.autoInstall") ?? true;
-  const autoUninstall = config.get<boolean>("syncExtensions.autoUninstall") ?? false;
-
-  const missing = findMissingExtensions(entries);
-  if (autoInstall && missing.length > 0) {
-    for (let i = 0; i < missing.length; i += CONCURRENT_INSTALLS) {
-      const batch = missing.slice(i, i + CONCURRENT_INSTALLS);
-      await Promise.all(
-        batch.map(async (entry) => {
-          try {
-            await vscode.commands.executeCommand(
-              "workbench.extensions.installExtension",
-              entry.id
-            );
-          } catch (err) {
-            logger.appendLine(
-              `[${new Date().toISOString()}] Failed to install extension ${entry.id}: ${err instanceof Error ? err.message : String(err)}`
-            );
-          }
-        })
-      );
-    }
-  } else if (!autoInstall && missing.length > 0) {
-    const names = missing.map((m) => m.id).join(", ");
-    vscode.window.showInformationMessage(
-      `Extensions present remotely but not installed locally: ${names}`
-    );
-  }
-
-  const extras = findExtraExtensions(entries);
-  if (extras.length === 0) {
-    return;
-  }
-
-  let shouldUninstall = autoUninstall;
-  if (!shouldUninstall) {
-    const choice = await vscode.window.showWarningMessage(
-      `Remove ${extras.length} extension(s) that are not in the synced list?`,
-      "Yes",
-      "No"
-    );
-    shouldUninstall = choice === "Yes";
-  }
-
-  if (!shouldUninstall) {
-    return;
-  }
-
-  for (const id of extras) {
-    try {
-      await vscode.commands.executeCommand(
-        "workbench.extensions.uninstallExtension",
-        id
-      );
-    } catch (err) {
-      logger.appendLine(
-        `[${new Date().toISOString()}] Failed to uninstall extension ${id}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-  }
+  await applySyncedExtensionList(extFile.content, logger);
 }

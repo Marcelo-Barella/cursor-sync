@@ -5,6 +5,7 @@ import { minimatch } from "minimatch";
 import type { SyncFileEntry } from "./types.js";
 import { filesystemIsCaseInsensitive } from "./fs-path-compare.js";
 import { resolveEffectiveUserHome } from "./os-runtime.js";
+import { isGeneratedSyncArtifactPath } from "./sync-generated-artifacts.js";
 
 export interface SyncRoots {
   cursorUser: string;
@@ -423,6 +424,9 @@ async function collectFiles(
 }
 
 function isDenylisted(relativePath: string): boolean {
+  if (isGeneratedSyncArtifactPath(relativePath)) {
+    return true;
+  }
   const parts = relativePath.split("/");
   const topDir = parts[0];
   const caseInsensitive = filesystemIsCaseInsensitive();

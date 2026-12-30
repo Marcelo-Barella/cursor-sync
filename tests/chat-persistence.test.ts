@@ -70,6 +70,7 @@ const { mockResolveTransportChatScript, mockRunPythonDiskImport } = vi.hoisted((
 vi.mock("../src/chat-transport-scripts.js", () => ({
   resolveTransportChatScript: mockResolveTransportChatScript,
   runPythonDiskImport: mockRunPythonDiskImport,
+  summarizePythonFailureOutput: (stderr: string, stdout: string) => `${stderr}\n${stdout}`.trim(),
 }));
 
 const mockRunDiskAndActivationVerify = vi.hoisted(() =>

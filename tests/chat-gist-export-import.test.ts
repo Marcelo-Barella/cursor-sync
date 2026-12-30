@@ -599,7 +599,7 @@ describe("chat gist export and import", () => {
     expect(showErrorMessageMock).not.toHaveBeenCalled();
     expect(
       showWarningMessageMock.mock.calls.some((c) =>
-        String(c[0]).includes(`Chat "${conversationId}" loaded.`) &&
+        String(c[0]).startsWith("Imported 1/1 chat: ") &&
           String(c[0]).includes("Text-only Layer 4")
       )
     ).toBe(true);

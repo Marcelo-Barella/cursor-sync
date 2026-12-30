@@ -68,7 +68,9 @@ function isPythonBasename(basename: string): boolean {
   return PYTHON_BASENAME_RE.test(basename) || basename.toLowerCase() === "python3";
 }
 
-let sqlite3SafeFlagSupported: boolean | undefined;
+const SQLITE3_SAFE_PROBE_TIMEOUT_MS = 5000;
+const sqlite3SafeFlagSupportByPath = new Map<string, boolean>();
+const loggedSqlite3SafeProbeMessages = new Set<string>();
 
 export function subprocessCommandBasename(command: string): string {
   const normalized = command.replace(/\\/g, "/");
@@ -126,8 +128,32 @@ function pathEntriesFromEnv(): string[] {
   }
   return raw
     .split(path.delimiter)
-    .map((p) => p.trim())
+    .map((p) => expandHomePathEntry(p.trim()))
     .filter((p) => p.length > 0 && path.isAbsolute(p));
+}
+
+function expandHomePathEntry(entry: string): string {
+  if (entry === "~") {
+    return resolveEffectiveUserHome();
+  }
+  if (entry.startsWith("~/") || entry.startsWith("~\\")) {
+    return path.join(resolveEffectiveUserHome(), entry.slice(2));
+  }
+  return entry;
+}
+
+function isRunnableFile(candidate: string): boolean {
+  try {
+    if (!fs.statSync(candidate).isFile()) {
+      return false;
+    }
+    if (process.platform !== "win32") {
+      fs.accessSync(candidate, fs.constants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function looksRelativeCommand(command: string): boolean {
@@ -147,12 +173,8 @@ function resolveOnPath(basename: string, pathDirs: string[]): string | undefined
   for (const dir of pathDirs) {
     for (const ext of extensions) {
       const candidate = path.join(dir, basename + ext);
-      try {
-        if (fs.existsSync(candidate)) {
-          return path.resolve(candidate);
-        }
-      } catch {
-        /* ignore */
+      if (isRunnableFile(candidate)) {
+        return path.resolve(candidate);
       }
     }
   }
@@ -464,33 +486,62 @@ export async function spawnPython3Capture(
   });
 }
 
-function sqlite3SupportsSafeFlag(): boolean {
-  if (sqlite3SafeFlagSupported !== undefined) {
-    return sqlite3SafeFlagSupported;
+function logSqlite3SafeProbe(message: string): void {
+  if (loggedSqlite3SafeProbeMessages.has(message)) {
+    return;
   }
-  try {
-    const resolved = resolveSubprocessCommand("sqlite3");
-    const res = spawnSync(resolved, ["-safe", "-version"], {
-      env: scrubbedSubprocessEnv(),
-      encoding: "utf-8",
-      shell: false,
+  loggedSqlite3SafeProbeMessages.add(message);
+  void Promise.all([import("./diagnostics.js"), import("./python-output-redaction.js")])
+    .then(([{ getLogger }, { redactPythonOutput }]) => {
+      getLogger().appendLine(`[${new Date().toISOString()}] ${redactPythonOutput(message)}`);
+    })
+    .catch(() => {
+      /* extension not activated */
     });
-    sqlite3SafeFlagSupported = res.status === 0;
-  } catch {
-    sqlite3SafeFlagSupported = false;
+}
+
+function firstOutputLine(text: string | undefined): string {
+  return (text ?? "").trim().split(/\r?\n/)[0]?.slice(0, 200) ?? "";
+}
+
+function sqlite3SupportsSafeFlag(): boolean {
+  let resolved: string;
+  try {
+    resolved = resolveSubprocessCommand("sqlite3");
+  } catch (err) {
+    const reason = err instanceof SubprocessCommandNotFoundError ? "not found on PATH" : "not usable";
+    logSqlite3SafeProbe(`sqlite3 CLI ${reason}; using Python sqlite3 fallback`);
+    return false;
   }
-  if (!sqlite3SafeFlagSupported) {
-    void import("./diagnostics.js")
-      .then(({ getLogger }) => {
-        getLogger().appendLine(
-          `[${new Date().toISOString()}] sqlite3 CLI does not support -safe; using fallback without -safe (documented residual risk)`
-        );
-      })
-      .catch(() => {
-        /* extension not activated */
-      });
+  const cached = sqlite3SafeFlagSupportByPath.get(resolved);
+  if (cached !== undefined) {
+    return cached;
   }
-  return sqlite3SafeFlagSupported;
+  const res = spawnSync(resolved, ["-safe", "-version"], {
+    env: scrubbedSubprocessEnv(),
+    encoding: "utf-8",
+    shell: false,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: SQLITE3_SAFE_PROBE_TIMEOUT_MS,
+    windowsHide: true,
+  });
+  if (res.error || res.signal) {
+    const errorCode = (res.error as NodeJS.ErrnoException | undefined)?.code ?? res.signal ?? "unknown";
+    logSqlite3SafeProbe(
+      `sqlite3 -safe probe could not run ${resolved} (${errorCode}); using Python sqlite3 fallback for now`
+    );
+    return false;
+  }
+  const supported = res.status === 0;
+  sqlite3SafeFlagSupportByPath.set(resolved, supported);
+  if (supported) {
+    logSqlite3SafeProbe(`sqlite3 CLI ${resolved} supports -safe (${firstOutputLine(res.stdout)})`);
+  } else {
+    logSqlite3SafeProbe(
+      `sqlite3 CLI ${resolved} does not support -safe (exit ${res.status}: ${firstOutputLine(res.stderr)}); using fallback without -safe (documented residual risk)`
+    );
+  }
+  return supported;
 }
 
 export function sqlite3CliSupportsSafeFlag(): boolean {
@@ -498,7 +549,8 @@ export function sqlite3CliSupportsSafeFlag(): boolean {
 }
 
 export function resetSqlite3CliSafeFlagCacheForTests(): void {
-  sqlite3SafeFlagSupported = undefined;
+  sqlite3SafeFlagSupportByPath.clear();
+  loggedSqlite3SafeProbeMessages.clear();
 }
 
 export function sqlite3CliArgs(userArgs: readonly string[]): string[] {

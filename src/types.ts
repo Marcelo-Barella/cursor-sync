@@ -26,6 +26,7 @@ export interface SyncState {
   gistId: string;
   localChecksums: Record<string, string>;
   remoteChecksums: Record<string, string>;
+  keptLocalRemoteChecksums?: Record<string, string>;
 }
 
 export interface PackagedFile {

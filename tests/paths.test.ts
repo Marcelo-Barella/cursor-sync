@@ -419,6 +419,46 @@ describe("paths", () => {
       }
     });
 
+    it("F7: excludes generated __pycache__, *.pyc, *.pyo and .DS_Store files from push and local scans", async () => {
+      const scripts = path.join(tmpDir, "dotCursor", "skills", "transport-chat", "scripts");
+      await fs.mkdir(path.join(scripts, "__pycache__"), { recursive: true });
+      await fs.writeFile(path.join(scripts, "cursor_chat_io.py"), "print(1)");
+      await fs.writeFile(
+        path.join(scripts, "__pycache__", "cursor_chat_io.cpython-313.pyc"),
+        "bytecode"
+      );
+      await fs.writeFile(path.join(scripts, "stray.pyc"), "bytecode");
+      await fs.writeFile(path.join(scripts, "opt.pyo"), "bytecode");
+      await fs.writeFile(path.join(scripts, ".DS_Store"), "finder");
+      const { enumerateSyncFiles, getSyncEnumerationConfig, isSyncKeyExcludedByConfig } =
+        await import("../src/paths.js");
+      const roots = {
+        cursorUser: path.join(tmpDir, "cursorUser"),
+        dotCursor: path.join(tmpDir, "dotCursor"),
+      };
+      const mockContext = {
+        globalStorageUri: { fsPath: path.join(tmpDir, "cursorUser", "globalStorage", "ext") },
+      } as unknown as import("vscode").ExtensionContext;
+
+      const keys = (await enumerateSyncFiles(mockContext, roots)).map((f) => f.relativeSyncKey);
+
+      expect(keys).toContain("dot-cursor/skills/transport-chat/scripts/cursor_chat_io.py");
+      expect(keys.filter((key) => /__pycache__|\.py[co]$|\.DS_Store$/.test(key))).toEqual([]);
+      const enumConfig = getSyncEnumerationConfig(mockContext);
+      expect(
+        isSyncKeyExcludedByConfig(
+          "dot-cursor/skills/transport-chat/scripts/__pycache__/cursor_chat_io.cpython-313.pyc",
+          enumConfig
+        )
+      ).toBe(true);
+      expect(
+        isSyncKeyExcludedByConfig(
+          "dot-cursor/skills/transport-chat/scripts/cursor_chat_io.py",
+          enumConfig
+        )
+      ).toBe(false);
+    });
+
     it("excludes files exceeding max size", async () => {
       const largePath = path.join(tmpDir, "cursorUser", "settings.json");
       const largeContent = Buffer.alloc(600 * 1024, "x");

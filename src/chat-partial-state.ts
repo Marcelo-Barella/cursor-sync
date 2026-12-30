@@ -174,10 +174,7 @@ export function partialStateForCreateNewCommand(
   partial: Record<string, unknown>
 ): Record<string, unknown> {
   const out = { ...partial };
-  const cs = out.conversationState;
-  if (typeof cs === "string" && (cs.startsWith("~") || cs.startsWith("{"))) {
-    delete out.conversationState;
-  }
+  delete out.conversationState;
   return out;
 }
 
@@ -188,11 +185,7 @@ export function partialStateSafeForCreateNew(partial: Record<string, unknown>): 
     return true;
   }
   const headers = safe.fullConversationHeadersOnly;
-  if (Array.isArray(headers) && headers.length > 0) {
-    return true;
-  }
-  const cs = safe.conversationState;
-  return !!cs && typeof cs === "object" && !Array.isArray(cs) && Object.keys(cs).length > 0;
+  return Array.isArray(headers) && headers.length > 0;
 }
 
 export function applyRichComposerEntryToPartialState(

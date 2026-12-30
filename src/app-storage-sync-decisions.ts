@@ -78,6 +78,9 @@ function declineBlocksDecision(
   if (decision.action === "pull" && pullDeclineBlocksRemote(declines, curRemote)) {
     return { action: "noop", pullPreselected: false };
   }
+  if (decision.action === "push" && pullDeclineBlocksRemote(declines, curRemote)) {
+    return { action: "conflict", pullPreselected: false };
+  }
   if (
     decision.action === "delete_local" &&
     keepLocalDeclineBlocksDelete(declines, curLocal)
@@ -189,7 +192,12 @@ export function decideSyncKey(input: {
   }
 
   if (localChanged) {
-    return { action: "push", pullPreselected: false };
+    return declineBlocksDecision(
+      { action: "push", pullPreselected: false },
+      declines,
+      curLocal,
+      curRemote
+    );
   }
 
   return declineBlocksDecision(

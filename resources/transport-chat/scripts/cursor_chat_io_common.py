@@ -199,6 +199,9 @@ def dot_cursor_dir() -> Path:
 
 
 def cursor_config_root() -> Path:
+    from_env = os.environ.get("CURSOR_USER_DIR", "").strip()
+    if from_env:
+        return Path(from_env).expanduser()
     home = effective_home()
     system = platform.system()
     if system == "Darwin":
@@ -502,6 +505,7 @@ def resolve_chats_workspace_key(
 PARTIAL_STATE_STRIPPED = frozenset(
     {"capabilities", "conversationActionManager", "agentSessionId"}
 )
+SESSION_BINDING_STRIPPED = frozenset({"conversationActionManager", "agentSessionId"})
 
 def agent_debug_log(
     hypothesis_id: str,
@@ -538,7 +542,7 @@ def clear_session_binding_in_tree(value: Any) -> Any:
                 out[k] = ""
             elif k == "workspaceUris":
                 out[k] = []
-            elif k in PARTIAL_STATE_STRIPPED:
+            elif k in SESSION_BINDING_STRIPPED:
                 continue
             else:
                 out[k] = clear_session_binding_in_tree(v)

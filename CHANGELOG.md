@@ -1,6 +1,45 @@
 # Changelog
 
-## [Unreleased]
+## v0.9.0-staging.17
+
+### Fixed
+
+- Cursor Sync storage with sync encryption: Sync Now decrypts the remote file list before planning, so a file you kept local by unchecking it in the pull picker is no longer pushed over the remote version. Previously the encrypted remote looked empty to the planner, and every local file was uploaded. If sync encryption is locked, Sync Now stops and asks you to unlock it instead of pushing.
+- Kept-local choices for Cursor Sync storage are stored per account. They survive logging out and back in with the same account and are never applied to a different account on the same machine. Existing choices move to the current account when the machine has only that account's sync history; otherwise they are cleared, and the pull picker asks again.
+- Chat activation no longer passes the imported `conversationState` string to `composer.createNew`, which failed with `toBinary is not a function` and left the chat staged until reload. The value stays on disk and is restored after activation.
+- The chat import notification names the chat by its title and says "Imported 1/1 chat".
+
+### Documentation
+
+- README: the extension host takes `PATH` from the login shell, so restart Cursor after installing `sqlite3` or Python or changing `PATH`. There is no setting for the `sqlite3` location.
+
+## v0.9.0-staging.16
+
+### Security
+
+- Logging out of Cursor Sync storage removes the stored encrypted-sync key, so the next login asks for the passphrase or recovery key again. Logout fails visibly if the key cannot be removed from secure storage.
+
+### Fixed
+
+- Chat import stops before writing anything when the Cursor `state.vscdb` it would update is missing. The error names the missing database and the `CURSOR_USER_DIR` in use. The output channel logs the extension version, script path, and state database targets for each import. A symlinked Cursor `User` directory no longer skips the global `cursorDiskKV` write.
+- The `sqlite3` CLI is used with `-safe` when it supports it. PATH entries starting with `~` are expanded, non-executable files and directories named `sqlite3` are skipped, a probe that cannot run is retried instead of being remembered for the session, and the output channel says whether the CLI was missing, failed to run, or does not support `-safe`.
+- Push, pull, and Sync Now ignore generated files (`__pycache__/`, `*.pyc`, `*.pyo`, `.DS_Store`), so Python bytecode under `~/.cursor/skills` no longer appears in the pull picker. Copies already in a remote manifest are ignored.
+- The Gist and Cursor Sync storage pull pickers use the same placeholder text.
+- Cursor Sync storage pull finishes applying the synced extension list before the next step runs.
+- A file you kept local stays local when another file is pulled: scheduled Gist pulls skip it, and the Gist and Cursor Sync storage pull pickers offer it unchecked. **Keep Local** from **Resolve Conflicts** is honored on the next Gist pull even when the remote file has not changed again. With a Gist, Sync Now and scheduled sync report a kept file as a conflict instead of uploading it when another local change needs pushing, and a pull no longer drops kept files from **Resolve Conflicts**.
+
+- Chat import works in Cursor profiles started with `--user-data-dir`: the bundled Python scripts receive the extension's `User` directory as `CURSOR_USER_DIR` and update that profile's global `state.vscdb`. The "Disk import failed" error now includes the script's failure lines.
+- Chat export keeps the sidebar title and composer `capabilities` instead of replacing the title with the first message and dropping capabilities.
+- Cursor Sync storage pull (manual and Sync Now) applies the synced extension list like Gist pull. With auto-install off, the notification offers **Install**.
+- Sync Now and scheduled sync report a conflict instead of pushing a local file you kept by unchecking it in the pull picker, so the declined remote version is not overwritten silently. An explicit Push still uploads it.
+- A pull with nothing new to apply no longer reopens the overwrite picker for files you already kept local.
+- Shorter passphrase-ready notification.
+- Chat import without the `sqlite3` CLI: the Python fallback returns `BLOB`-typed `composer.composerHeaders` and `composer.composerData` as text like the CLI, so import merges into them instead of replacing them and dropping other chats from the sidebar.
+- Chat import leaves `composer.composerHeaders` and `composer.composerData` unchanged and reports a warning when either cannot be parsed, instead of overwriting them.
+- Failed transport-chat script runs log their exit code and redacted, size-limited stderr in the Cursor Sync output channel.
+- The Cursor Sync storage conflict notification offers **Review Pull** and **Push Local** (with confirmation). Choosing **Review** on the "Kept your local" notification no longer clears the kept-local state before the pull picker is answered.
+- Gist: a file you kept local in the pull picker is no longer pushed over the declined remote version by Sync Now or scheduled sync after you edit it, and is no longer overwritten by a picker-less Sync Now pull when you uncheck every file. Sync Now conflicts now populate **Resolve Conflicts**.
+- Scheduled sync shows a conflict notification once per set of conflicting files instead of on every interval.
 
 ## v0.9.0-staging.15
 

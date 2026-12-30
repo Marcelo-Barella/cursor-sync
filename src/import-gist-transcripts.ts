@@ -25,6 +25,11 @@ import {
   workspaceQuickPickLabel,
 } from "./chat-workspace-label.js";
 import { listChatsWorkspaceDirs, type WorkspaceDir } from "./chat-export-ux.js";
+import {
+  composerStateValueText,
+  unreadableComposerStateKeys,
+  unreadableComposerStateWarning,
+} from "./composer-merge.js";
 import { resolveExtensionSyncRoots } from "./sync-roots.js";
 import {
   assertCanReadE2eGist,
@@ -259,10 +264,14 @@ async function importTranscriptsFromGist(
     try {
       const headersPayloads = buildHeadersPayloads(transcripts, logger);
 
-      if (headersPayloads.length > 0) {
-        const rows = await readExistingComposerState(dbPath);
-        const existingHeadersRaw = rows.headersRaw;
-
+      const existingHeadersRaw =
+        headersPayloads.length > 0 ? (await readExistingComposerState(dbPath)).headersRaw : undefined;
+      const unreadable = unreadableComposerStateKeys({
+        "composer.composerHeaders": existingHeadersRaw,
+      });
+      if (unreadable.length > 0) {
+        warnings.push(unreadableComposerStateWarning(dbPath, unreadable));
+      } else if (headersPayloads.length > 0) {
         const scriptParts: string[] = ["BEGIN IMMEDIATE;"];
 
         const merged = mergeComposerHeadersChain(existingHeadersRaw, headersPayloads);
@@ -467,12 +476,11 @@ async function readExistingComposerState(
 
   for (const row of rows) {
     const key = String(row.key ?? "");
-    const value = row.value;
     if (key === "composer.composerHeaders") {
-      headersRaw = typeof value === "string" ? value : JSON.stringify(value);
+      headersRaw = composerStateValueText(row.value);
     }
     if (key === "composer.composerData") {
-      dataRaw = typeof value === "string" ? value : JSON.stringify(value);
+      dataRaw = composerStateValueText(row.value);
     }
   }
 

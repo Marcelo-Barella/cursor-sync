@@ -21,6 +21,46 @@ export function escapeSqlLiteral(value: string): string {
   return value.replace(/'/g, "''");
 }
 
+export type ComposerStateKey = "composer.composerHeaders" | "composer.composerData";
+
+export function composerStateValueText(value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    return JSON.stringify(value);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length >= 4 && trimmed.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(trimmed)) {
+    return Buffer.from(trimmed, "hex").toString("utf-8");
+  }
+  return value;
+}
+
+function composerStateTextUnreadable(text: string | undefined): boolean {
+  if (!text?.trim()) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return !parsed || typeof parsed !== "object" || Array.isArray(parsed);
+  } catch {
+    return true;
+  }
+}
+
+export function unreadableComposerStateKeys(
+  state: Partial<Record<ComposerStateKey, string | undefined>>
+): ComposerStateKey[] {
+  return (Object.keys(state) as ComposerStateKey[]).filter((key) =>
+    composerStateTextUnreadable(state[key])
+  );
+}
+
+export function unreadableComposerStateWarning(dbPath: string, keys: ComposerStateKey[]): string {
+  return `${keys.join(" and ")} in ${dbPath} could not be parsed; left unchanged so other chats are not dropped.`;
+}
+
 export function parseComposerHeadersBlob(raw: string | undefined): {
   allComposers: Array<Record<string, unknown>>;
 } {

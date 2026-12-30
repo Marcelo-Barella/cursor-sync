@@ -50,6 +50,7 @@ describe("transport-chat path isolation", () => {
       bundlePath: "/tmp/fake-bundle.json",
       workspaceFolder: os.tmpdir(),
       extensionPath: process.cwd(),
+      log: () => undefined,
     });
 
     expect(spawnCaptureMock).toHaveBeenCalled();

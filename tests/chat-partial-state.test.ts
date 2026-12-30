@@ -10,6 +10,8 @@ import {
   PARTIAL_STATE_STRIPPED,
   bundleToPartialState,
   decodeStoreDbIndex,
+  partialStateForCreateNewCommand,
+  partialStateSafeForCreateNew,
   sidebarSnapshotHasComposerData,
 } from "../src/chat-partial-state.js";
 
@@ -119,6 +121,23 @@ describe("chat-partial-state", () => {
     expect(partial.createdAt).toBe(fixedNowMs);
     expect(partial.lastUpdatedAt).toBe(fixedNowMs);
     expect(partial.lastOpenedAt).toBe(fixedNowMs);
+  });
+
+  it("composer.createNew never receives a conversationState it would call toBinary on", () => {
+    const partial = bundleToPartialState(fullBundle, cid, { workspaceIdentifier });
+    expect(partial.conversationState).toBe("encrypted-placeholder");
+    const createNewPartial = partialStateForCreateNewCommand(partial);
+    expect(createNewPartial).not.toHaveProperty("conversationState");
+    expect(partial.conversationState).toBe("encrypted-placeholder");
+    expect(partialStateSafeForCreateNew(partial)).toBe(true);
+    for (const conversationState of ["~CgQIARAB", '{"a":1}', "", { rootPromptMessagesJson: [] }]) {
+      expect(
+        partialStateForCreateNewCommand({ ...partial, conversationState })
+      ).not.toHaveProperty("conversationState");
+    }
+    expect(
+      partialStateSafeForCreateNew({ composerId: cid, conversationState: { a: 1 } })
+    ).toBe(false);
   });
 
   it("sidebarSnapshotHasComposerData matches Python", () => {

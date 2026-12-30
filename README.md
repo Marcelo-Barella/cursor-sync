@@ -19,7 +19,7 @@ When logged in, settings and selected `~/.cursor` assets sync through the Cursor
 | Feature | Description |
 |---------|-------------|
 | **Sign in** | **Cursor Sync: Log in to Cursor Sync** opens `cursor-sync.com` (or the staging site). Complete sign-in in the browser, then paste the one-time login code in the extension (**Enter Login Code**). |
-| **Sign out** | **Cursor Sync: Log out** clears the app session from SecretStorage. |
+| **Sign out** | **Cursor Sync: Log out** clears the app session and the stored encrypted-sync key from SecretStorage, so encrypted sync must be unlocked again after the next login. |
 | **E2E encryption** | Argon2id key derivation and AES-256-GCM envelopes for app storage and encrypted Gist exports when unlocked. Unlock, lock, change passphrase, and rotate recovery key from the sidebar or Command Palette. |
 | **Gist sync** | GitHub PAT-based private Gist sync still works alongside or without an app session (scheduler skips Gist quietly when no token is configured). |
 | **Sidebar theme** | `cursorSync.appearance.theme`: **system** (default), **dark**, or **light** for the Cursor Sync sidebar webview. |
@@ -56,6 +56,7 @@ The following are always excluded from sync:
 - `.cursor/blob_storage/`, `.cursor/Local Storage/`, `.cursor/Session Storage/`
 - `.cursor/Network/`, `.cursor/shared_proto_db/`, `.cursor/databases/`
 - `.cursor/TransportSecurity`, `.cursor/Cookies*`, `.cursor/*.db`, `.cursor/*.log`
+- Generated files anywhere in a synced root: `__pycache__/`, `*.pyc`, `*.pyo`, `.DS_Store` (also ignored when an older push left them in the remote manifest)
 - Any file exceeding the configurable size limit (default 512 KB)
 
 ## Setup
@@ -172,8 +173,11 @@ Single-conversation chat bundles (`type: chat-persistence`, `schemaVersion: 1`) 
 
 Works with the **transport-chat** skill (`~/.cursor/skills/transport-chat`):
 
-- **Disk** (transcripts, `store.db`, `state.vscdb`) — Python `cursor_chat_io.py` via `src/chat-transport-scripts.ts`; the extension does not merge `state.vscdb` when the skill is installed.
-- **IDE** (`composer.createComposer`, `pending.json`, `result.json`) — this extension only.
+- **Disk** (transcripts, `store.db`, `state.vscdb`) — Python `cursor_chat_io.py` via `src/chat-transport-scripts.ts`; the extension does not merge `state.vscdb` when the skill is installed. The extension passes its Cursor `User` directory to the scripts as `CURSOR_USER_DIR`, so profiles started with `--user-data-dir` import into that profile's global `state.vscdb`. When running the scripts by hand against such a profile, set `CURSOR_USER_DIR=<user-data-dir>/User`. Before each import the output channel logs the extension version, the script path, `CURSOR_USER_DIR`, and whether the global and workspace `state.vscdb` exist. If either is missing, import stops before writing anything and names the missing file. When a script fails, the **Cursor Sync** output channel shows its exit code and stderr (or its failure lines when stderr is empty), with your home directory shortened to `~`, tokens and passwords masked, and output capped at 60 lines.
+- **`sqlite3` CLI**: chat database reads use the first executable `sqlite3` on `PATH` (entries starting with `~` are expanded) with `-safe` when the CLI supports it. The output channel logs whether the CLI supports `-safe`, does not support it, failed to run, or was not found.
+- **Without the `sqlite3` CLI**: chat database reads fall back to Python's `sqlite3` module and return the same values as the CLI, including `BLOB`-typed `composer.composerHeaders` and `composer.composerData` rows. If either value cannot be parsed, import leaves it unchanged and reports a warning instead of replacing it, so other chats in the sidebar are not lost.
+- **`PATH` seen by the extension**: the extension host takes `PATH` from your login shell, not from a terminal you open later. On macOS and Linux, Cursor started from the Dock or a desktop launcher reads the environment of your login shell (`$SHELL`); Cursor started from a terminal inherits that terminal's environment. On Windows it uses the user and system `PATH`. If you install `sqlite3` or Python, or change `PATH` in your shell profile (for example `~/.profile`, `~/.bash_profile` or `~/.zprofile`), quit and restart Cursor so the extension sees it. Use `cursorSync.chatImport.pythonPath` to pick a specific Python. There is no setting for the `sqlite3` location; put its directory on the login-shell `PATH`, or rely on the Python fallback.
+- **IDE** (`composer.createNew`, `composer.createComposer`, `pending.json`, `result.json`) — this extension only. `conversationState` is never passed to `composer.createNew`, because Cursor expects a decoded protobuf there; the imported value stays on disk and is restored after activation.
 
 - **Commands**: **Import Chat Bundle**, **Import Chat Bundle (Activate)**, **Export Chat Bundle**, **Verify Chat Import** (Command Palette).
 - **Settings**: `cursorSync.chatImport.*` — mirror transport-chat `import` flags for activation timing.
@@ -181,10 +185,10 @@ Works with the **transport-chat** skill (`~/.cursor/skills/transport-chat`):
 
 ## Extension List Sync
 
-On push, the extension generates an `extensions.json` file listing all installed non-builtin extensions with their IDs and versions. On pull:
+On push, the extension generates an `extensions.json` file listing all installed non-builtin extensions with their IDs and versions. On pull (Gist pull, and Cursor Sync storage manual Pull and Sync Now; scheduled pulls do not change extensions):
 
 - If **Auto-install** is enabled (default): extensions present in the synced list but not installed locally are installed automatically.
-- If **Auto-install** is disabled: a notification lists missing extensions; they are not installed.
+- If **Auto-install** is disabled: a notification lists missing extensions with an **Install** action; nothing is installed unless you pick it.
 - Extensions installed locally but not in the synced list: if **Auto-uninstall** is enabled, they are uninstalled; if disabled, you are prompted to confirm removal.
 
 Extensions are installed at the latest available version; the synced list records versions for reference only.
@@ -212,6 +216,12 @@ Invalid or missing custom API/website URLs fail closed with a clear error (no si
 ## Conflict Resolution
 
 If a file has changed both locally and remotely since the last sync, push or pull is blocked. Run **Cursor Sync: Resolve Conflicts** to decide for each conflicted file: keep local, keep remote, or skip (decide later). The command is enabled only when there are pending conflicts.
+
+With Cursor Sync storage and safe mode on, a file you unchecked in the pull picker is kept local. Sync Now and scheduled sync leave it alone while your local copy is unchanged; if you edit it, they report a conflict instead of pushing your local copy over the remote version you declined. Kept-local choices are stored per Cursor Sync account: they survive logging out and back in with the same account and are never applied to another account on the same machine. With sync encryption on, Sync Now decrypts the remote file list before planning so these choices apply; if sync encryption is locked, Sync Now stops and asks you to unlock it instead of pushing. The conflict notification offers **Review Pull** (reopens the pull picker for those files) and **Push Local** (asks for confirmation, then uploads your version over the remote one). An explicit **Push** also uploads it. To review the remote version again, run **Pull** and choose **Review** on the "Kept your local" notification. A pull with nothing new to apply does not reopen the picker.
+
+With a GitHub Gist, a file whose remote copy changed and that you unchecked in the pull picker (or every changed file, if you dismiss the picker) is also kept local. Sync Now and scheduled sync leave it alone while it is unchanged and nothing else needs pushing. If you edit it before the next pull, or another local change needs pushing, Sync Now and scheduled sync report a conflict instead of pushing it over the remote version you declined, and **Resolve Conflicts** lists it. Taking the remote file on a later pull, pushing, or a newer remote version clears this state.
+
+Scheduled sync shows a conflict notification once per set of conflicting files, not on every interval. It shows again after a sync without conflicts.
 
 ## Recovery
 

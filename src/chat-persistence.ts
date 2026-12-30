@@ -111,6 +111,7 @@ export interface ChatBundle {
 
 export interface LoadChatResult {
   conversationId: string;
+  title?: string;
   transcriptsWritten: number;
   storeWritten: boolean;
   storeWorkspaceKey?: string;
