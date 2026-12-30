@@ -19,6 +19,10 @@ import { refreshSyncStatusBar } from "./sync-status-bar.js";
 import { refreshSidebar } from "./sidebar/index.js";
 import { executePullSucceeded } from "./pull.js";
 import { enumerateSyncFiles } from "./paths.js";
+import {
+  isGeneratedSyncArtifactPath,
+  withoutGeneratedSyncArtifacts,
+} from "./sync-generated-artifacts.js";
 import { computeChecksum } from "./packaging.js";
 import { sendEvent } from "./analytics.js";
 import {
@@ -135,7 +139,7 @@ export async function determineSyncAction(
   }
 
   const remoteChecksums: Record<string, string> = {};
-  for (const [key, entry] of Object.entries(manifest.files)) {
+  for (const [key, entry] of Object.entries(withoutGeneratedSyncArtifacts(manifest.files))) {
     remoteChecksums[key] = entry.checksum;
   }
 
@@ -150,12 +154,14 @@ export async function determineSyncAction(
     }
   }
 
-  const allKeys = new Set([
-    ...Object.keys(localChecksums),
-    ...Object.keys(remoteChecksums),
-    ...Object.keys(syncState.localChecksums),
-    ...Object.keys(syncState.remoteChecksums),
-  ]);
+  const allKeys = new Set(
+    [
+      ...Object.keys(localChecksums),
+      ...Object.keys(remoteChecksums),
+      ...Object.keys(syncState.localChecksums),
+      ...Object.keys(syncState.remoteChecksums),
+    ].filter((key) => !isGeneratedSyncArtifactPath(key))
+  );
 
   let localHasChanges = false;
   let remoteHasChanges = false;

@@ -302,6 +302,63 @@ describe("Gist pull: a kept-local file never becomes remote truth or gets silent
   });
 });
 
+describe("F7: Gist ignores generated Python bytecode from older pushes", () => {
+  const PYC_KEY =
+    "dot-cursor/skills/transport-chat/scripts/__pycache__/cursor_chat_io.cpython-313.pyc";
+  const PYC_PATH = path.join(
+    ROOTS.dotCursor,
+    "skills",
+    "transport-chat",
+    "scripts",
+    "__pycache__",
+    "cursor_chat_io.cpython-313.pyc"
+  );
+
+  beforeEach(() => {
+    vi.resetModules();
+    showQuickPickMock.mockReset();
+  });
+
+  function addRemoteBytecode(): void {
+    remoteRef.files[PYC_KEY] = "bytecode-from-machine-a";
+    const state = stateRef.value as SyncState;
+    state.localChecksums[PYC_KEY] = sum("bytecode-old");
+    state.remoteChecksums[PYC_KEY] = sum("bytecode-old");
+  }
+
+  it("never lists remote .pyc files in the pull picker, uses the shared placeholder, and does not write them", async () => {
+    seed({ baselineSettings: LOCAL_B, remoteSettings: REMOTE_A });
+    addRemoteBytecode();
+    showQuickPickMock.mockImplementation(async (items: unknown[]) => items);
+
+    expect(await manualPull()).toEqual({ status: "success" });
+
+    const overwriteCall = showQuickPickMock.mock.calls.find(
+      (call) => (call[1] as { title?: string } | undefined)?.title === "Files to overwrite"
+    );
+    expect(overwriteCall).toBeDefined();
+    const labels = (overwriteCall?.[0] as Array<{ label: string }>).map((item) => item.label);
+    expect(labels).toContain(SETTINGS_KEY);
+    expect(labels).not.toContain(PYC_KEY);
+    const { PULL_OVERWRITE_PICKER_PLACEHOLDER } = await import(
+      "../src/sync-generated-artifacts.js"
+    );
+    expect((overwriteCall?.[1] as { placeHolder?: string }).placeHolder).toBe(
+      PULL_OVERWRITE_PICKER_PLACEHOLDER
+    );
+    expect(disk.has(PYC_PATH)).toBe(false);
+  });
+
+  it("Sync Now does nothing when only remote or baseline bytecode differs", async () => {
+    seed({ baselineSettings: REMOTE_A, remoteSettings: REMOTE_A });
+    disk.set(SETTINGS_PATH, Buffer.from(REMOTE_A));
+    remoteRef.files[KEYBINDINGS_KEY] = KEYS_OLD;
+    addRemoteBytecode();
+
+    expect(await syncDecision()).toEqual({ action: "none" });
+  });
+});
+
 describe("nextKeptLocalRemoteChecksums", () => {
   it("records kept keys at the current remote checksum, drops settled and superseded entries", async () => {
     const { nextKeptLocalRemoteChecksums } = await import("../src/pull.js");

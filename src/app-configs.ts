@@ -40,6 +40,10 @@ import {
 } from "./app-session-coordination.js";
 import type { E2eConfigsManifestPayload } from "./e2e/manifest-payload.js";
 import { applySyncedExtensionList, generateExtensionsJson } from "./extensions.js";
+import {
+  PULL_OVERWRITE_PICKER_PLACEHOLDER,
+  withoutGeneratedSyncArtifacts,
+} from "./sync-generated-artifacts.js";
 import { addSyncHistoryEntry, getLogger } from "./diagnostics.js";
 import {
   formatPullEmptyToast,
@@ -930,7 +934,9 @@ async function decideAppStorageSyncAction(
   }
 
   const remoteChecksums: Record<string, string> = {};
-  for (const [key, entry] of Object.entries(response.payload.manifest.files)) {
+  for (const [key, entry] of Object.entries(
+    withoutGeneratedSyncArtifacts(response.payload.manifest.files)
+  )) {
     remoteChecksums[key] = entry.checksum;
   }
 
@@ -1218,7 +1224,9 @@ export async function applyAppStorageBaselineRefresh(
   const response = await fetchAppConfigs(context, { recordAuthFailure: false });
   const remoteChecksums: Record<string, string> = {};
   if (response?.payload && isAppConfigsPayloadV1(response.payload)) {
-    for (const [key, entry] of Object.entries(response.payload.manifest.files)) {
+    for (const [key, entry] of Object.entries(
+      withoutGeneratedSyncArtifacts(response.payload.manifest.files)
+    )) {
       remoteChecksums[key] = entry.checksum;
     }
   }
@@ -1443,10 +1451,10 @@ function remoteManifestFilesFromConfigsApi(
       e2e.keyVersion,
       remote.manifestCiphertext
     );
-    return decrypted.manifest.files;
+    return withoutGeneratedSyncArtifacts(decrypted.manifest.files);
   }
   if (remote.payload && isAppConfigsPayloadV1(remote.payload)) {
-    return remote.payload.manifest.files;
+    return withoutGeneratedSyncArtifacts(remote.payload.manifest.files);
   }
   return {};
 }
@@ -2255,10 +2263,16 @@ export async function executePullAppConfigs(
         e2e.keyVersion,
         remote.manifestCiphertext
       );
-      manifest = decrypted.manifest;
+      manifest = {
+        ...decrypted.manifest,
+        files: withoutGeneratedSyncArtifacts(decrypted.manifest.files),
+      };
       remotePayloadFiles = decrypted.files;
     } else if (remote.payload && isAppConfigsPayloadV1(remote.payload)) {
-      manifest = remote.payload.manifest;
+      manifest = {
+        ...remote.payload.manifest,
+        files: withoutGeneratedSyncArtifacts(remote.payload.manifest.files),
+      };
       remotePayloadFiles = remote.payload.files;
     } else {
       const emptyMsg =
@@ -2477,8 +2491,7 @@ export async function executePullAppConfigs(
       const selected = await vscode.window.showQuickPick(items, {
         canPickMany: true,
         title: "Cursor Sync storage: files to overwrite",
-        placeHolder:
-          "Checked files will overwrite local copies. Uncheck local-only edits to keep.",
+        placeHolder: PULL_OVERWRITE_PICKER_PLACEHOLDER,
       });
 
       if (!selected) {

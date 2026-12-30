@@ -15,6 +15,9 @@ const REMOTE_CHK = computeChecksum(REMOTE_BODY);
 const EDITED_CHK = computeChecksum(EDITED_BODY);
 const REMOTE2_BODY = Buffer.from('{"remote":"v2"}');
 const REMOTE2_CHK = computeChecksum(REMOTE2_BODY);
+const PYC_KEY = "dot-cursor/skills/transport-chat/scripts/__pycache__/cursor_chat_io.cpython-313.pyc";
+const PYC_PATH = "/tmp/dot-cursor/skills/transport-chat/scripts/__pycache__/cursor_chat_io.cpython-313.pyc";
+const PYC_BODY = Buffer.from("bytecode-from-machine-a");
 const showQuickPickMock = vi.hoisted(() => vi.fn());
 const safeModeRef = vi.hoisted(() => ({ value: true }));
 
@@ -74,7 +77,11 @@ vi.mock("../src/paths.js", async (importOriginal) => {
       dotCursor: "/tmp/dot-cursor",
     }),
     syncKeyToAbsolutePath: (syncKey: string) =>
-      syncKey === SYNC_KEY ? "/tmp/cursor-user/settings.json" : undefined,
+      syncKey === SYNC_KEY
+        ? "/tmp/cursor-user/settings.json"
+        : syncKey === PYC_KEY
+          ? PYC_PATH
+          : undefined,
     enumerateSyncFiles: async () => [
       { absolutePath: "/tmp/cursor-user/settings.json", relativeSyncKey: SYNC_KEY },
     ],
@@ -494,6 +501,84 @@ describe("staging.36 F3-X decline pull then Sync Now conflict", () => {
     expect(afterPull?.remoteChecksums[SYNC_KEY]).toBe(REMOTE_CHK);
   });
 
+  it("F7: remote .pyc from an older push never reaches the storage pull picker or disk, and the picker uses the shared placeholder", async () => {
+    const ctx = makeContext();
+    await saveAppStorageBaseline(ctx, {
+      schemaVersion: APP_STORAGE_BASELINE_SCHEMA_VERSION,
+      accountKey: "acct-test",
+      destination: "cursor-sync-storage",
+      remoteUpdatedAt: "2026-01-01T00:00:00.000Z",
+      localChecksums: { [SYNC_KEY]: REMOTE_CHK, [PYC_KEY]: "old-bytecode" },
+      remoteChecksums: { [SYNC_KEY]: REMOTE_CHK, [PYC_KEY]: "old-bytecode" },
+    });
+    const base = remotePayload(REMOTE2_CHK);
+    const payload = {
+      ...base,
+      manifest: {
+        ...base.manifest,
+        files: {
+          ...base.manifest.files,
+          [PYC_KEY]: { checksum: computeChecksum(PYC_BODY), sizeBytes: PYC_BODY.length },
+        },
+      },
+      files: {
+        ...base.files,
+        [PYC_KEY]: { content: PYC_BODY.toString("base64"), encoding: "base64" },
+      },
+    };
+    fetchConfigsApiMock.mockReset().mockResolvedValue({
+      manifestVersion: 0,
+      manifestCiphertext: null,
+      payload,
+      updated_at: "2026-01-02T00:00:00.000Z",
+    });
+    getEncryptedR2ObjectMock.mockImplementation(
+      async (_creds: unknown, _dek: Buffer, _userId: string, _keyVersion: number, key: string) =>
+        String(key).includes("__pycache__") ? PYC_BODY : REMOTE2_BODY
+    );
+    scanLocalAppConfigFilesMock.mockResolvedValue({
+      ...(await scanLocalAppConfigFilesMock()),
+      checksums: { [SYNC_KEY]: REMOTE_CHK },
+    });
+    readFileMock.mockImplementation(async (p: string) => {
+      if (String(p).endsWith("settings.json")) {
+        return diskStore.get(String(p)) ?? REMOTE_BODY;
+      }
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    });
+    showQuickPickMock.mockImplementation(async (items: unknown[]) => items);
+    writeWithoutFollowMock.mockClear();
+
+    const { executePullAppConfigs } = await import("../src/app-configs.js");
+    const { PULL_OVERWRITE_PICKER_PLACEHOLDER } = await import(
+      "../src/sync-generated-artifacts.js"
+    );
+    await executePullAppConfigs(ctx, { trigger: "manual" });
+
+    expect(showQuickPickMock).toHaveBeenCalledTimes(1);
+    const [items, options] = showQuickPickMock.mock.calls[0] as [
+      Array<{ label: string }>,
+      { placeHolder?: string },
+    ];
+    expect(items.map((item) => item.label)).toEqual([SYNC_KEY]);
+    expect(options.placeHolder).toBe(PULL_OVERWRITE_PICKER_PLACEHOLDER);
+    expect(writeWithoutFollowMock.mock.calls.some((c) => String(c[0]) === PYC_PATH)).toBe(false);
+
+    const classified = classifyAppStorageKeys(
+      { [SYNC_KEY]: REMOTE_CHK },
+      { [SYNC_KEY]: REMOTE_CHK, [PYC_KEY]: computeChecksum(PYC_BODY) },
+      {
+        schemaVersion: APP_STORAGE_BASELINE_SCHEMA_VERSION,
+        accountKey: "acct-test",
+        destination: "cursor-sync-storage",
+        remoteUpdatedAt: "2026-01-01T00:00:00.000Z",
+        localChecksums: { [SYNC_KEY]: REMOTE_CHK, [PYC_KEY]: "old-bytecode" },
+        remoteChecksums: { [SYNC_KEY]: REMOTE_CHK, [PYC_KEY]: "old-bytecode" },
+      }
+    );
+    expect(Object.keys(classified.byKey)).toEqual([SYNC_KEY]);
+  });
+
   it("re-pull at the same remote version after keeping local skips the picker", async () => {
     const ctx = makeContext();
     await seedBaseline(ctx);
@@ -672,15 +757,6 @@ describe("staging.36 F3-X decline pull then Sync Now conflict", () => {
       expect(applySyncedExtensionListMock.mock.calls[0]?.[0]).toBe(EXT_BODY.toString("utf-8"));
     });
 
-    it("scheduled pull does not apply the remote extension list", async () => {
-      const ctx = makeContext();
-      await seedBaseline(ctx);
-      const { executePullAppConfigs } = await import("../src/app-configs.js");
-      await executePullAppConfigs(ctx, { trigger: "scheduled" });
-      expect(applySyncedExtensionListMock).not.toHaveBeenCalled();
-    });
-  });
-});
     it("manual pull finishes only after the extension list is applied, so a following push sees it", async () => {
       const ctx = makeContext();
       await seedBaseline(ctx);
@@ -706,3 +782,12 @@ describe("staging.36 F3-X decline pull then Sync Now conflict", () => {
       expect(await pull).toBe("success");
     });
 
+    it("scheduled pull does not apply the remote extension list", async () => {
+      const ctx = makeContext();
+      await seedBaseline(ctx);
+      const { executePullAppConfigs } = await import("../src/app-configs.js");
+      await executePullAppConfigs(ctx, { trigger: "scheduled" });
+      expect(applySyncedExtensionListMock).not.toHaveBeenCalled();
+    });
+  });
+});

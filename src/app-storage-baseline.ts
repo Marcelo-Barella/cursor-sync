@@ -6,6 +6,7 @@ import type { LocalConfigFileScan } from "./app-config-local-scan.js";
 import { decideSyncKey } from "./app-storage-sync-decisions.js";
 import type { SyncDeclineEntry } from "./app-storage-sync-declines.js";
 import { accountKeyFromAppSession } from "./app-session-identity.js";
+import { isGeneratedSyncArtifactPath } from "./sync-generated-artifacts.js";
 
 export {
   filterScheduledAppStoragePullKeys,
@@ -245,12 +246,14 @@ export function classifyAppStorageKeys(
   const baseLocal = baseline?.localChecksums ?? {};
   const baseRemote = baseline?.remoteChecksums ?? {};
 
-  const allKeys = new Set([
-    ...Object.keys(localChecksums),
-    ...Object.keys(remoteChecksums),
-    ...Object.keys(baseLocal),
-    ...Object.keys(baseRemote),
-  ]);
+  const allKeys = new Set(
+    [
+      ...Object.keys(localChecksums),
+      ...Object.keys(remoteChecksums),
+      ...Object.keys(baseLocal),
+      ...Object.keys(baseRemote),
+    ].filter((key) => !isGeneratedSyncArtifactPath(key))
+  );
 
   const scanForDecision: LocalConfigFileScan = {
     ...scan,

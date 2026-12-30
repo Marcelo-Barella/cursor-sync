@@ -11,6 +11,10 @@ import { computeChecksum } from "./packaging.js";
 import { detectConflicts, clearConflicts, getResolutionForKey } from "./conflicts.js";
 import { createBackup, rollbackFromBackup, pruneOldBackups } from "./rollback.js";
 import { applySyncedExtensionList } from "./extensions.js";
+import {
+  PULL_OVERWRITE_PICKER_PLACEHOLDER,
+  withoutGeneratedSyncArtifacts,
+} from "./sync-generated-artifacts.js";
 import { updateStatusBar } from "./statusbar.js";
 import { refreshSyncStatusBar } from "./sync-status-bar.js";
 import {
@@ -370,7 +374,8 @@ async function doPull(
     if (!manifestJson) {
       throw new Error("missing manifest");
     }
-    manifest = JSON.parse(manifestJson) as Manifest;
+    const parsed = JSON.parse(manifestJson) as Manifest;
+    manifest = { ...parsed, files: withoutGeneratedSyncArtifacts(parsed.files) };
   } catch {
     const invalidManifestMessage = "Pull failed: invalid manifest.json.";
     void showSyncFailureWithDebug(
@@ -470,7 +475,7 @@ async function doPull(
     const selected = await vscode.window.showQuickPick(items, {
       canPickMany: true,
       title: "Files to overwrite",
-      placeHolder: "Deselect files you do not want to overwrite",
+      placeHolder: PULL_OVERWRITE_PICKER_PLACEHOLDER,
     });
 
     if (!selected) {
