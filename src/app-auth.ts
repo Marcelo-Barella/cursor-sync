@@ -82,6 +82,8 @@ export interface PendingAuthHandoff {
 const PENDING_AUTH_HANDOFF_STATE_KEY = "cursorSync.appAuth.pendingHandoff";
 
 let pendingAuthHandoff: PendingAuthHandoff | undefined;
+/** Redirect URI kept after state verify for token exchange retries until login succeeds. */
+let pendingAuthRedirectUriForExchange: string | undefined;
 
 export function generateAuthStateNonce(byteLength = 32): string {
   return randomBytes(byteLength).toString("base64url");
@@ -93,6 +95,7 @@ export function storePendingAuthHandoff(
   nowMs = Date.now(),
   context?: vscode.ExtensionContext
 ): void {
+  pendingAuthRedirectUriForExchange = undefined;
   pendingAuthHandoff = {
     nonce,
     expiresAtMs: nowMs + AUTH_STATE_TTL_MS,
@@ -131,6 +134,9 @@ export async function resolveAuthRedirectUriForCodeExchange(
   const handoff = readPersistedAuthHandoff(context);
   if (handoff) {
     return handoff.redirectUri;
+  }
+  if (pendingAuthRedirectUriForExchange) {
+    return pendingAuthRedirectUriForExchange;
   }
   return buildAuthRedirectUri(context);
 }
@@ -539,6 +545,7 @@ async function completeLoginWithCode(
         getAppApiUrl()
       );
     }
+    pendingAuthRedirectUriForExchange = undefined;
     await clearPersistedAuthHandoff(context);
     logAppSessionLoginSucceeded();
     const { refreshSidebar } = await import("./sidebar/index.js");
@@ -580,10 +587,11 @@ function handleAuthCallbackUri(
     pendingAuthHandoff = readPersistedAuthHandoff(context);
   }
   const stateResult = verifyAndConsumeAuthHandoff(extractAuthStateFromUri(uri));
-  if (context.globalState) {
-    void clearPersistedAuthHandoff(context);
-  }
   if (!stateResult.ok) {
+    pendingAuthRedirectUriForExchange = undefined;
+    if (context.globalState) {
+      void clearPersistedAuthHandoff(context);
+    }
     vscode.window.showErrorMessage(stateResult.message);
     return;
   }
@@ -591,6 +599,10 @@ function handleAuthCallbackUri(
   if (!code) {
     vscode.window.showErrorMessage("Login callback did not include a code.");
     return;
+  }
+  pendingAuthRedirectUriForExchange = stateResult.redirectUri;
+  if (context.globalState) {
+    void clearPersistedAuthHandoff(context);
   }
   void completeLoginWithCode(context, code, stateResult.redirectUri);
 }

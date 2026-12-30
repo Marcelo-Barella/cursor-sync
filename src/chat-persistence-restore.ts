@@ -99,6 +99,7 @@ export async function ensurePythonReady(): Promise<string> {
   const {
     pythonCommandCandidates,
     pythonLauncherArgs,
+    pythonVersionOutputIndicatesPython3,
     registerConfiguredAbsolutePythonPath,
     spawnSyncCapture,
   } = await import("./os-runtime.js");
@@ -109,7 +110,10 @@ export async function ensurePythonReady(): Promise<string> {
       const res = spawnSyncCapture(cand, [...pythonLauncherArgs(cand), "--version"], {
         encoding: "utf-8",
       });
-      if (res.status === 0) {
+      if (
+        res.status === 0 &&
+        pythonVersionOutputIndicatesPython3(res.stdout, res.stderr)
+      ) {
         pythonInterpreterMemo = cand;
         return cand;
       }
@@ -392,7 +396,7 @@ export async function restoreChatBundle(
   let workingBundle = bundle;
   const { bundle: diskKvEnriched, warnings: enrichWarnings } = await enrichBundleWithLiveDiskKv(
     workingBundle,
-    { retries: 3, extensionPath }
+    { retries: 3, extensionPath, pythonCommand }
   );
   workingBundle = diskKvEnriched;
   warnings.push(...enrichWarnings);
@@ -518,6 +522,7 @@ export async function restoreChatBundle(
           bridgeWaitResultMs: options.bridgeWaitResultMs,
           dryRun: false,
           extensionPath,
+          pythonCommand,
           skipPythonBridge: true,
           log: (line) => logChatRestoreDebug(line),
         }
@@ -638,9 +643,11 @@ export async function enrichImportResultWithBundleInspect(
 ): Promise<LoadChatResult> {
   const extensionPath = context.extensionPath;
   try {
+    const pythonCommand = await ensurePythonReady();
     const inspectOutcome = await runPythonBundleInspect({
       bundlePath,
       extensionPath,
+      pythonCommand,
       log: (line) => logChatRestoreDebug(line),
     });
     if (inspectOutcome.ok) {

@@ -306,8 +306,12 @@ export function pythonLauncherArgs(command: string): string[] {
   return subprocessCommandBasename(command).toLowerCase() === "py" ? ["-3"] : [];
 }
 
+export function pythonVersionOutputIndicatesPython3(stdout: string, stderr: string): boolean {
+  return /^Python 3\./m.test(`${stdout}${stderr}`);
+}
+
 export function pythonCommandCandidates(): string[] {
-  return isWin32Platform() ? ["python3", "python", "py"] : ["python3", "python"];
+  return isWin32Platform() ? ["python3", "py", "python"] : ["python3", "python"];
 }
 
 let win32DefaultPython: string | undefined;
@@ -326,7 +330,10 @@ function defaultPythonCommand(): string {
         [...pythonLauncherArgs(candidate), "--version"],
         { env: scrubbedSubprocessEnv(), encoding: "utf-8", shell: false, timeout: 5000 }
       );
-      if (res.status === 0 && /^Python 3\./.test(String(res.stdout))) {
+      if (
+        res.status === 0 &&
+        pythonVersionOutputIndicatesPython3(String(res.stdout), String(res.stderr))
+      ) {
         win32DefaultPython = candidate;
         return candidate;
       }
