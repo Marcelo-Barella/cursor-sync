@@ -484,10 +484,15 @@ def import_bundle(
                     pin_note = " (pinned as most recent)" if pin_recent else ""
                     label = "global" if "globalStorage" in str(db) else "workspace"
                     print(f"Merged composer state into {db} [{label}]{pin_note}")
-            if global_state_db_path() not in merge_targets:
+            if global_state_db_path() not in merge_targets and not do_sync_global:
                 warnings.append(
                     "Global state.vscdb was not updated (--no-global-state); "
                     "sidebar may not show this chat for this workspace."
+                )
+            elif global_state_db_path() not in merge_targets:
+                warnings.append(
+                    f"Global state.vscdb not found at {global_state_db_path()}; "
+                    "set CURSOR_USER_DIR to the Cursor User directory (--user-data-dir/User)."
                 )
     else:
         warnings.append("No sidebarSnapshot in bundle; sidebar merge skipped.")

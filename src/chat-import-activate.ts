@@ -1,4 +1,4 @@
-import { spawnPython3Capture, transportChatSubprocessEnv, nodePlatform, systemTmpDir, resolveEffectiveUserHome } from "./os-runtime.js";
+import { spawnPython3Capture, nodePlatform, systemTmpDir, resolveEffectiveUserHome } from "./os-runtime.js";
 import { USER_LABEL_DOT_CURSOR, USER_LABEL_DOT_CURSOR_CHATS, USER_LABEL_DOT_CURSOR_PROJECTS, USER_LABEL_HOME_TILDE_PREFIX } from "./paths.js";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -19,7 +19,7 @@ import {
 import type { WorkspaceContext } from "./chat-workspace-context.js";
 import { stateDbPathForWorkspaceStorageId } from "./chat-workspace-context.js";
 import { resolveExtensionSyncRoots } from "./sync-roots.js";
-import { resolveComposerBridgeScript } from "./chat-transport-scripts.js";
+import { resolveComposerBridgeScript, transportChatPythonEnv } from "./chat-transport-scripts.js";
 
 export const CREATE_NEW_COMPOSER_COMMAND_ID = "composer.createNew";
 export const CREATE_COMPOSER_COMMAND_ID = "composer.createComposer";
@@ -757,7 +757,7 @@ export async function runPythonComposerBridge(
       args,
       command: options.pythonCommand,
       cwd: rawManifest.workspaceFolder,
-      env: transportChatSubprocessEnv(),
+      env: transportChatPythonEnv(),
       log: (line) => log(`bridge: ${line}`),
     });
 

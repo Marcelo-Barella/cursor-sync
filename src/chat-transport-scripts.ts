@@ -6,6 +6,14 @@ import {
   spawnPython3Capture,
   transportChatSubprocessEnv,
 } from "./os-runtime.js";
+import { resolveExtensionSyncRoots } from "./sync-roots.js";
+
+export function transportChatPythonEnv(): NodeJS.ProcessEnv {
+  return {
+    ...transportChatSubprocessEnv(),
+    CURSOR_USER_DIR: resolveExtensionSyncRoots().cursorUser,
+  };
+}
 
 export type TransportChatScriptName =
   | "cursor_chat_io.py"
@@ -73,6 +81,17 @@ export async function resolveComposerBridgeScript(
   return resolveTransportChatScript("cursor_composer_bridge.py", extensionPath);
 }
 
+export function summarizePythonFailureOutput(stderr: string, stdout: string): string {
+  const lines = `${stderr}\n${stdout}`
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const causes = lines.filter((line) =>
+    /^(error|warning):|\[FAIL\]|^\w*(Error|Exception):/i.test(line)
+  );
+  return (causes.length > 0 ? causes : lines).join("\n");
+}
+
 export interface RunPythonDiskImportOptions {
   bundlePath: string;
   workspaceFolder: string;
@@ -138,7 +157,7 @@ export async function runPythonDiskImport(
     args,
     command: options.pythonCommand,
     cwd: options.workspaceFolder,
-    env: transportChatSubprocessEnv(),
+    env: transportChatPythonEnv(),
     log: (line) => log(`chat_io: ${line}`),
   });
 
@@ -180,7 +199,7 @@ export async function runPythonBundleInspect(
   const { exitCode, stdout, stderr } = await spawnPython3Capture({
     args,
     command: options.pythonCommand,
-    env: transportChatSubprocessEnv(),
+    env: transportChatPythonEnv(),
     log: (line) => log(`chat_io inspect: ${line}`),
   });
 
@@ -220,7 +239,7 @@ export async function runPythonExportDiskKvSnapshot(
     args: ["-c", py, options.globalDbPath, options.conversationId],
     command: options.pythonCommand,
     cwd: scriptsDir,
-    env: transportChatSubprocessEnv(),
+    env: transportChatPythonEnv(),
   });
   if (exitCode !== 0) {
     return null;

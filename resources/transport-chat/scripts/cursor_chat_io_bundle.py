@@ -689,6 +689,24 @@ def remap_disk_kv_snapshot_for_destination(
     return rows_out
 
 
+def sidebar_header_name(
+    sidebar_snapshot: dict[str, Any] | None, conversation_id: str
+) -> str | None:
+    if not isinstance(sidebar_snapshot, dict):
+        return None
+    headers = sidebar_snapshot.get("composerHeaders")
+    composers = headers.get("allComposers") if isinstance(headers, dict) else None
+    if not isinstance(composers, list):
+        return None
+    for entry in composers:
+        if not isinstance(entry, dict) or entry.get("composerId") != conversation_id:
+            continue
+        name = entry.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()[:120]
+    return None
+
+
 def build_bundle(conversation_id: str, state_db: Path | None) -> tuple[dict[str, Any], list[str]]:
     warnings: list[str] = []
     store_snapshot = None
@@ -775,8 +793,8 @@ def build_bundle(conversation_id: str, state_db: Path | None) -> tuple[dict[str,
             f"No data for conversation {conversation_id}. Check ID under agent-transcripts or chats."
         )
 
-    title = conversation_id
-    if transcript_files:
+    title = sidebar_header_name(sidebar_snapshot, conversation_id) or conversation_id
+    if title == conversation_id and transcript_files:
         first = base64.b64decode(transcript_files[0]["content"])
         hint = first_user_text_from_bytes(first)
         if hint:
