@@ -43,10 +43,17 @@ vi.mock("vscode", async (importOriginal) => {
   };
 });
 
+const addSyncHistoryEntryMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const executePullMock = vi.hoisted(() => vi.fn().mockResolvedValue({ status: "success" }));
+const executePushMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+
 vi.mock("../src/diagnostics.js", () => ({
   getLogger: () => ({ appendLine: vi.fn() }),
-  addSyncHistoryEntry: vi.fn().mockResolvedValue(undefined),
+  addSyncHistoryEntry: addSyncHistoryEntryMock,
 }));
+
+vi.mock("../src/pull.js", () => ({ executePull: executePullMock }));
+vi.mock("../src/push.js", () => ({ executePush: executePushMock }));
 
 const applySyncedExtensionListMock = vi.hoisted(() => vi.fn());
 
@@ -515,6 +522,104 @@ describe("staging.36 F3-X decline pull then Sync Now conflict", () => {
       String(c[0]).endsWith("settings.json")
     );
     expect(settingsWrites).toHaveLength(0);
+  });
+
+  it("Review on the kept-local toast runs a key-filtered pull without clearing the decline", async () => {
+    const ctx = makeContext();
+    await seedBaseline(ctx);
+    fetchConfigsApiMock.mockReset().mockResolvedValue({
+      manifestVersion: 0,
+      manifestCiphertext: null,
+      payload: remotePayload(REMOTE_CHK),
+      updated_at: "2026-01-01T00:00:00.000Z",
+    });
+    showQuickPickMock.mockResolvedValue([]);
+    executePullMock.mockClear();
+
+    const { executePullAppConfigs, determineAppStorageSyncAction } = await import("../src/app-configs.js");
+    const vscodeMod = await import("vscode");
+    expect(await executePullAppConfigs(ctx, { trigger: "manual" })).toBe("success");
+
+    vi.mocked(vscodeMod.window.showInformationMessage).mockClear();
+    vi.mocked(vscodeMod.window.showInformationMessage).mockResolvedValueOnce("Review" as never);
+    expect(await executePullAppConfigs(ctx, { trigger: "manual" })).toBe("success");
+    await vi.waitFor(() => expect(executePullMock).toHaveBeenCalledWith(ctx, { keys: [SYNC_KEY] }));
+
+    showQuickPickMock.mockReset().mockResolvedValue(undefined);
+    writeWithoutFollowMock.mockClear();
+    await executePullAppConfigs(ctx, { trigger: "manual", keys: [SYNC_KEY] });
+    expect(showQuickPickMock).toHaveBeenCalledTimes(1);
+    expect(writeWithoutFollowMock).not.toHaveBeenCalled();
+
+    const plan = await determineAppStorageSyncAction(ctx, { trigger: "syncNow" });
+    expect(plan.action).toBe("conflict");
+  });
+
+  it("conflict toast offers Review Pull and Push Local; Push Local needs a modal confirmation", async () => {
+    const ctx = makeContext();
+    const app = await import("../src/app-configs.js");
+    const vscodeMod = await import("vscode");
+    executePullMock.mockClear();
+    executePushMock.mockClear();
+
+    vi.mocked(vscodeMod.window.showErrorMessage).mockReset().mockResolvedValueOnce("Review Pull" as never);
+    await app.notifyAppStorageConflicts(ctx, [SYNC_KEY], { trigger: "syncNow" });
+    expect(vscodeMod.window.showErrorMessage).toHaveBeenCalledWith(
+      expect.stringContaining("Nothing was overwritten"),
+      app.APP_STORAGE_CONFLICT_REVIEW_PULL,
+      app.APP_STORAGE_CONFLICT_PUSH_LOCAL
+    );
+    await vi.waitFor(() => expect(executePullMock).toHaveBeenCalledWith(ctx, { keys: [SYNC_KEY] }));
+    expect(executePushMock).not.toHaveBeenCalled();
+
+    vi.mocked(vscodeMod.window.showWarningMessage).mockReset().mockResolvedValueOnce(undefined as never);
+    await app.resolveAppStorageConflictChoice(ctx, [SYNC_KEY], app.APP_STORAGE_CONFLICT_PUSH_LOCAL);
+    expect(vscodeMod.window.showWarningMessage).toHaveBeenCalledWith(
+      expect.stringContaining("The other device's version will be overwritten"),
+      { modal: true },
+      app.APP_STORAGE_CONFLICT_PUSH_LOCAL
+    );
+    expect(executePushMock).not.toHaveBeenCalled();
+
+    vi.mocked(vscodeMod.window.showWarningMessage).mockResolvedValueOnce(
+      app.APP_STORAGE_CONFLICT_PUSH_LOCAL as never
+    );
+    await app.resolveAppStorageConflictChoice(ctx, [SYNC_KEY], app.APP_STORAGE_CONFLICT_PUSH_LOCAL);
+    expect(executePushMock).toHaveBeenCalledWith(ctx, { keys: [SYNC_KEY] });
+
+    executePullMock.mockClear();
+    executePushMock.mockClear();
+    await app.resolveAppStorageConflictChoice(ctx, [SYNC_KEY], undefined);
+    expect(executePullMock).not.toHaveBeenCalled();
+    expect(executePushMock).not.toHaveBeenCalled();
+  });
+
+  it("scheduled conflict toast shows once per conflict set and again after a non-conflict result", async () => {
+    const ctx = makeContext();
+    await seedBaseline(ctx);
+    const app = await import("../src/app-configs.js");
+    const vscodeMod = await import("vscode");
+    const warn = vi.mocked(vscodeMod.window.showWarningMessage).mockReset().mockResolvedValue(undefined as never);
+    addSyncHistoryEntryMock.mockClear();
+
+    await app.notifyAppStorageConflicts(ctx, [SYNC_KEY], { scheduled: true });
+    await app.notifyAppStorageConflicts(ctx, [SYNC_KEY], { scheduled: true });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(addSyncHistoryEntryMock).toHaveBeenCalledTimes(1);
+
+    fetchConfigsApiMock.mockReset().mockResolvedValue({
+      manifestVersion: 0,
+      manifestCiphertext: null,
+      payload: remotePayload(REMOTE_CHK),
+      updated_at: "2026-01-01T00:00:00.000Z",
+    });
+    const scan = await scanLocalAppConfigFilesMock();
+    scanLocalAppConfigFilesMock.mockResolvedValue({ ...scan, checksums: { [SYNC_KEY]: REMOTE_CHK } });
+    const plan = await app.determineAppStorageSyncAction(ctx, { trigger: "scheduled" });
+    expect(plan.action).toBe("none");
+
+    await app.notifyAppStorageConflicts(ctx, [SYNC_KEY], { scheduled: true });
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   describe("extension list on Cursor Sync storage pull", () => {

@@ -74,7 +74,10 @@ import {
   perFileHeldReasonForKey,
   type PullSkipReasonOverrides,
 } from "./app-storage-delete-guard.js";
-import { shouldRecordConflictWarning } from "./app-storage-conflict-dedupe.js";
+import {
+  clearConflictWarningIfResolved,
+  shouldRecordConflictWarning,
+} from "./app-storage-conflict-dedupe.js";
 import {
   assertSafeLocalDeleteTarget,
   assertSafePullTarget,
@@ -874,6 +877,17 @@ export async function determineAppStorageSyncAction(
   context: vscode.ExtensionContext,
   options?: { trigger?: AppConfigsSyncTrigger }
 ): Promise<AppStorageSyncAction> {
+  const result = await decideAppStorageSyncAction(context, options);
+  if (result.action !== "conflict" && result.action !== "error" && result.action !== "blocked") {
+    clearConflictWarningIfResolved();
+  }
+  return result;
+}
+
+async function decideAppStorageSyncAction(
+  context: vscode.ExtensionContext,
+  options?: { trigger?: AppConfigsSyncTrigger }
+): Promise<AppStorageSyncAction> {
   const session = await getAppSession(context);
   if (!session) {
     return { action: "error", reason: "app_storage_auth" };
@@ -1236,7 +1250,8 @@ export async function notifyAppStorageConflicts(
     ? `Scheduled Cursor Sync storage sync skipped: ${keys.length} conflicting file(s) (${preview}${suffix}). Resolve manually.`
     : `Cursor Sync storage conflict on ${keys.length} file(s): ${preview}${suffix}. Nothing was overwritten.`;
   const trigger = options?.trigger ?? (options?.scheduled ? "scheduled" : "syncNow");
-  if (shouldRecordConflictWarning(keys)) {
+  const firstReport = shouldRecordConflictWarning(keys);
+  if (firstReport) {
     await addSyncHistoryEntry(context, {
       timestamp: new Date().toISOString(),
       direction: "pull",
@@ -1248,11 +1263,45 @@ export async function notifyAppStorageConflicts(
       error: message,
     });
   }
-  if (options?.scheduled) {
-    await vscode.window.showWarningMessage(message);
-  } else {
-    await vscode.window.showErrorMessage(message);
+  if (options?.scheduled && !firstReport) {
+    return;
   }
+  const shown = options?.scheduled
+    ? vscode.window.showWarningMessage(message, APP_STORAGE_CONFLICT_REVIEW_PULL, APP_STORAGE_CONFLICT_PUSH_LOCAL)
+    : vscode.window.showErrorMessage(message, APP_STORAGE_CONFLICT_REVIEW_PULL, APP_STORAGE_CONFLICT_PUSH_LOCAL);
+  void Promise.resolve(shown).then((choice) =>
+    resolveAppStorageConflictChoice(context, keys, choice)
+  );
+}
+
+export const APP_STORAGE_CONFLICT_REVIEW_PULL = "Review Pull";
+export const APP_STORAGE_CONFLICT_PUSH_LOCAL = "Push Local";
+
+export async function resolveAppStorageConflictChoice(
+  context: vscode.ExtensionContext,
+  keys: string[],
+  choice: string | undefined
+): Promise<void> {
+  if (choice === APP_STORAGE_CONFLICT_REVIEW_PULL) {
+    const { executePull } = await import("./pull.js");
+    await executePull(context, { keys });
+    return;
+  }
+  if (choice !== APP_STORAGE_CONFLICT_PUSH_LOCAL) {
+    return;
+  }
+  const preview = keys.slice(0, 5).join(", ");
+  const suffix = keys.length > 5 ? ` (+${keys.length - 5} more)` : "";
+  const confirmed = await vscode.window.showWarningMessage(
+    `Replace ${preview}${suffix} in ${syncDestinationLabel("cursor-sync-storage")} with this machine's version? The other device's version will be overwritten.`,
+    { modal: true },
+    APP_STORAGE_CONFLICT_PUSH_LOCAL
+  );
+  if (confirmed !== APP_STORAGE_CONFLICT_PUSH_LOCAL) {
+    return;
+  }
+  const { executePush } = await import("./push.js");
+  await executePush(context, { keys });
 }
 
 function decodePayloadFileContent(
@@ -1334,8 +1383,8 @@ function notifyKeptLocalPullSkipped(
     if (choice !== "Review") {
       return;
     }
-    await clearSyncDeclines(context, keys);
-    await vscode.commands.executeCommand("cursorSync.pull");
+    const { executePull } = await import("./pull.js");
+    await executePull(context, { keys });
   });
 }
 
