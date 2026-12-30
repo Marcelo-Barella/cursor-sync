@@ -681,3 +681,28 @@ describe("staging.36 F3-X decline pull then Sync Now conflict", () => {
     });
   });
 });
+    it("manual pull finishes only after the extension list is applied, so a following push sees it", async () => {
+      const ctx = makeContext();
+      await seedBaseline(ctx);
+      let finishApply: () => void = () => undefined;
+      applySyncedExtensionListMock.mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            finishApply = resolve;
+          })
+      );
+      const { executePullAppConfigs } = await import("../src/app-configs.js");
+      let settled = false;
+      const pull = executePullAppConfigs(ctx, { trigger: "manual" }).then((result) => {
+        settled = true;
+        return result;
+      });
+
+      await vi.waitFor(() => expect(applySyncedExtensionListMock).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(settled).toBe(false);
+
+      finishApply();
+      expect(await pull).toBe("success");
+    });
+
