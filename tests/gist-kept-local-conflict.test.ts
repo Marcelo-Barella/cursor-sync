@@ -302,6 +302,79 @@ describe("Gist pull: a kept-local file never becomes remote truth or gets silent
   });
 });
 
+describe("Gist pull: kept-local files survive mixed and picker-less pulls", () => {
+  const KEYS_NEWER = '[{"key":"newer"}]';
+
+  beforeEach(() => {
+    vi.resetModules();
+    showQuickPickMock.mockReset();
+  });
+
+  async function keepSettingsWhileTakingKeybindings(): Promise<void> {
+    seed({ baselineSettings: LOCAL_B, remoteSettings: REMOTE_A });
+    pickOnly([KEYBINDINGS_KEY]);
+    expect(await manualPull()).toEqual({ status: "success" });
+    expect(stateRef.value?.remoteChecksums[SETTINGS_KEY]).toBe(sum(REMOTE_A));
+    remoteRef.files[KEYBINDINGS_KEY] = KEYS_NEWER;
+    showQuickPickMock.mockReset();
+  }
+
+  it("a scheduled pull for another file leaves the kept-local file alone", async () => {
+    await keepSettingsWhileTakingKeybindings();
+    const { executePull } = await import("../src/pull.js");
+
+    expect(
+      await executePull(makeContext(), { trigger: "scheduled", skipOperationLock: true })
+    ).toEqual({ status: "success" });
+
+    expect(showQuickPickMock).not.toHaveBeenCalled();
+    expect(disk.get(SETTINGS_PATH)?.toString()).toBe(LOCAL_B);
+    expect(disk.get(KEYBINDINGS_PATH)?.toString()).toBe(KEYS_NEWER);
+    expect(stateRef.value?.keptLocalRemoteChecksums).toEqual({ [SETTINGS_KEY]: sum(REMOTE_A) });
+    expect(await syncDecision()).toEqual({ action: "none" });
+  });
+
+  it("a mixed manual pull offers the kept-local file unchecked", async () => {
+    await keepSettingsWhileTakingKeybindings();
+    showQuickPickMock.mockImplementation(async (items: Array<{ label: string; picked?: boolean }>) =>
+      items.filter((item) => item.picked)
+    );
+
+    expect(await manualPull()).toEqual({ status: "success" });
+
+    const items = showQuickPickMock.mock.calls[0]?.[0] as Array<{ label: string; picked?: boolean }>;
+    expect(items.find((item) => item.label === SETTINGS_KEY)?.picked).toBe(false);
+    expect(items.find((item) => item.label === KEYBINDINGS_KEY)?.picked).toBe(true);
+    expect(disk.get(SETTINGS_PATH)?.toString()).toBe(LOCAL_B);
+    expect(disk.get(KEYBINDINGS_PATH)?.toString()).toBe(KEYS_NEWER);
+  });
+
+  it("Keep Local from Resolve Conflicts is honored when detectConflicts sees no conflict", async () => {
+    await keepSettingsWhileTakingKeybindings();
+    const edited = '{"machine":"B","edited":true}';
+    disk.set(SETTINGS_PATH, Buffer.from(edited));
+    expect(await syncDecision()).toEqual({ action: "conflict", keys: [SETTINGS_KEY] });
+
+    showQuickPickMock.mockImplementation(
+      async (items: Array<{ label: string }>, options?: { title?: string }) =>
+        options?.title?.startsWith("Conflict:")
+          ? items.find((item) => item.label === "Keep Local")
+          : items
+    );
+    const { resolveConflictsCommand } = await import("../src/conflicts.js");
+    await resolveConflictsCommand(makeContext());
+
+    expect(await manualPull()).toEqual({ status: "success" });
+
+    const overwriteItems = showQuickPickMock.mock.calls
+      .filter((call) => (call[1] as { title?: string } | undefined)?.title === "Files to overwrite")
+      .flatMap((call) => (call[0] as Array<{ label: string }>).map((item) => item.label));
+    expect(overwriteItems).not.toContain(SETTINGS_KEY);
+    expect(disk.get(SETTINGS_PATH)?.toString()).toBe(edited);
+    expect(await syncDecision()).toEqual({ action: "push" });
+  });
+});
+
 describe("F7: Gist ignores generated Python bytecode from older pushes", () => {
   const PYC_KEY =
     "dot-cursor/skills/transport-chat/scripts/__pycache__/cursor_chat_io.cpython-313.pyc";

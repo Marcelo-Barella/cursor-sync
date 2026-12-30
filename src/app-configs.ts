@@ -2478,15 +2478,18 @@ export async function executePullAppConfigs(
 
     const offeredPullKeys = filesToWrite.map((f) => f.syncKey);
     if (safeMode && filesToWrite.length > 0) {
+      const keptLocalKeySet = new Set(keptLocalKeys);
       const items = filesToWrite.map((f) => ({
         label: f.syncKey,
-        picked: pullOverwriteShouldBePreselected(
-          f.syncKey,
-          pullBaseline,
-          f.localChecksum,
-          pullLocalScan,
-          manifest.files[f.syncKey]?.checksum
-        ),
+        picked:
+          !keptLocalKeySet.has(f.syncKey) &&
+          pullOverwriteShouldBePreselected(
+            f.syncKey,
+            pullBaseline,
+            f.localChecksum,
+            pullLocalScan,
+            manifest.files[f.syncKey]?.checksum
+          ),
       }));
       const selected = await vscode.window.showQuickPick(items, {
         canPickMany: true,

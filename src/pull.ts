@@ -422,14 +422,20 @@ async function doPull(
   const roots = resolveSyncRoots(nodePlatform(), context);
   const filesToWrite: Array<{ absolutePath: string; syncKey: string; content: Buffer }> = [];
   const keepLocalResolvedKeys: string[] = [];
+  const heldKeptLocalKeys: string[] = [];
+  const keptLocalRemote = syncState?.keptLocalRemoteChecksums ?? {};
+  const isKeptLocal = (syncKey: string): boolean =>
+    keptLocalRemote[syncKey] !== undefined && keptLocalRemote[syncKey] === remoteChecksums[syncKey];
 
   for (const [syncKey, manifestEntry] of Object.entries(manifest.files)) {
-    if (conflicts.length > 0) {
-      const resolution = getResolutionForKey(syncKey);
-      if (resolution === "keepLocal") {
-        keepLocalResolvedKeys.push(syncKey);
-        continue;
-      }
+    const resolution = getResolutionForKey(syncKey);
+    if (resolution === "keepLocal") {
+      keepLocalResolvedKeys.push(syncKey);
+      continue;
+    }
+    if (trigger !== "manual" && resolution !== "keepRemote" && isKeptLocal(syncKey)) {
+      heldKeptLocalKeys.push(syncKey);
+      continue;
     }
 
     const absolutePath = syncKeyToAbsolutePath(syncKey, roots);
@@ -470,7 +476,7 @@ async function doPull(
   if (trigger === "manual" && safeMode && filesToWrite.length > 0) {
     const items = filesToWrite.map((f) => ({
       label: f.syncKey,
-      picked: true,
+      picked: !isKeptLocal(f.syncKey) || getResolutionForKey(f.syncKey) === "keepRemote",
     }));
     const selected = await vscode.window.showQuickPick(items, {
       canPickMany: true,
@@ -506,6 +512,12 @@ async function doPull(
     const filtered = filesToWrite.filter((f) => selectedKeys.has(f.syncKey));
     filesToWrite.length = 0;
     filesToWrite.push(...filtered);
+  }
+
+  if (heldKeptLocalKeys.length > 0) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] Pull left kept-local files alone (${trigger}): ${heldKeptLocalKeys.join(", ")}`
+    );
   }
 
   if (filesToWrite.length === 0) {

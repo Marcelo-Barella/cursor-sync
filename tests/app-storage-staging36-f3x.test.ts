@@ -81,7 +81,9 @@ vi.mock("../src/paths.js", async (importOriginal) => {
         ? "/tmp/cursor-user/settings.json"
         : syncKey === PYC_KEY
           ? PYC_PATH
-          : undefined,
+          : syncKey === "cursor-user/keybindings.json"
+            ? "/tmp/cursor-user/keybindings.json"
+            : undefined,
     enumerateSyncFiles: async () => [
       { absolutePath: "/tmp/cursor-user/settings.json", relativeSyncKey: SYNC_KEY },
     ],
@@ -607,6 +609,81 @@ describe("staging.36 F3-X decline pull then Sync Now conflict", () => {
       String(c[0]).endsWith("settings.json")
     );
     expect(settingsWrites).toHaveLength(0);
+  });
+
+  it("a mixed pull offers a file kept local at the same remote version unchecked", async () => {
+    const KEYS_KEY = "cursor-user/keybindings.json";
+    const KEYS_OLD_CHK = computeChecksum(Buffer.from("[]"));
+    const KEYS_NEW_BODY = Buffer.from('[{"key":"newer"}]');
+    const KEYS_NEW_CHK = computeChecksum(KEYS_NEW_BODY);
+    const ctx = makeContext();
+    await saveAppStorageBaseline(ctx, {
+      schemaVersion: APP_STORAGE_BASELINE_SCHEMA_VERSION,
+      accountKey: "acct-test",
+      destination: "cursor-sync-storage",
+      remoteUpdatedAt: "2026-01-01T00:00:00.000Z",
+      localChecksums: { [SYNC_KEY]: EDITED_CHK, [KEYS_KEY]: KEYS_OLD_CHK },
+      remoteChecksums: { [SYNC_KEY]: EDITED_CHK, [KEYS_KEY]: KEYS_OLD_CHK },
+    });
+    const payloadWithKeybindings = (keysChecksum: string, keysBody: Buffer) => {
+      const base = remotePayload(REMOTE_CHK);
+      return {
+        ...base,
+        manifest: {
+          ...base.manifest,
+          files: {
+            ...base.manifest.files,
+            [KEYS_KEY]: { checksum: keysChecksum, sizeBytes: keysBody.length },
+          },
+        },
+        files: {
+          ...base.files,
+          [KEYS_KEY]: { content: keysBody.toString("base64"), encoding: "base64" },
+        },
+      };
+    };
+    fetchConfigsApiMock.mockReset().mockResolvedValue({
+      manifestVersion: 0,
+      manifestCiphertext: null,
+      payload: payloadWithKeybindings(KEYS_OLD_CHK, Buffer.from("[]")),
+      updated_at: "2026-01-02T00:00:00.000Z",
+    });
+    getEncryptedR2ObjectMock.mockImplementation(
+      async (_creds: unknown, _dek: Buffer, _userId: string, _keyVersion: number, key: string) =>
+        String(key).includes("keybindings") ? KEYS_NEW_BODY : REMOTE_BODY
+    );
+    scanLocalAppConfigFilesMock.mockResolvedValue({
+      ...(await scanLocalAppConfigFilesMock()),
+      checksums: { [SYNC_KEY]: EDITED_CHK, [KEYS_KEY]: KEYS_OLD_CHK },
+    });
+    diskStore.set("/tmp/cursor-user/keybindings.json", Buffer.from("[]"));
+    showQuickPickMock.mockResolvedValue([]);
+
+    const { executePullAppConfigs } = await import("../src/app-configs.js");
+    expect(await executePullAppConfigs(ctx, { trigger: "manual" })).toBe("success");
+    const firstItems = showQuickPickMock.mock.calls[0]?.[0] as Array<{ label: string; picked?: boolean }>;
+    expect(firstItems).toEqual([{ label: SYNC_KEY, picked: true }]);
+
+    fetchConfigsApiMock.mockResolvedValue({
+      manifestVersion: 0,
+      manifestCiphertext: null,
+      payload: payloadWithKeybindings(KEYS_NEW_CHK, KEYS_NEW_BODY),
+      updated_at: "2026-01-03T00:00:00.000Z",
+    });
+    showQuickPickMock.mockReset();
+    showQuickPickMock.mockImplementation(async (items: Array<{ label: string; picked?: boolean }>) =>
+      items.filter((item) => item.picked)
+    );
+    writeWithoutFollowMock.mockClear();
+
+    expect(await executePullAppConfigs(ctx, { trigger: "manual" })).toBe("success");
+
+    const items = showQuickPickMock.mock.calls[0]?.[0] as Array<{ label: string; picked?: boolean }>;
+    expect(items.find((item) => item.label === SYNC_KEY)?.picked).toBe(false);
+    expect(items.find((item) => item.label === KEYS_KEY)?.picked).toBe(true);
+    const writtenPaths = writeWithoutFollowMock.mock.calls.map((c) => String(c[0]));
+    expect(writtenPaths.some((p) => p.endsWith("settings.json"))).toBe(false);
+    expect(writtenPaths.some((p) => p.endsWith("keybindings.json"))).toBe(true);
   });
 
   it("Review on the kept-local toast runs a key-filtered pull without clearing the decline", async () => {

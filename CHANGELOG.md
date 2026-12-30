@@ -13,6 +13,7 @@
 - Push, pull, and Sync Now ignore generated files (`__pycache__/`, `*.pyc`, `*.pyo`, `.DS_Store`), so Python bytecode under `~/.cursor/skills` no longer appears in the pull picker. Copies already in a remote manifest are ignored.
 - The Gist and Cursor Sync storage pull pickers use the same placeholder text.
 - Cursor Sync storage pull finishes applying the synced extension list before the next step runs.
+- A file you kept local stays local when another file is pulled: scheduled Gist pulls skip it, and the Gist and Cursor Sync storage pull pickers offer it unchecked. **Keep Local** from **Resolve Conflicts** is honored on the next Gist pull even when the remote file has not changed again.
 
 - Chat import works in Cursor profiles started with `--user-data-dir`: the bundled Python scripts receive the extension's `User` directory as `CURSOR_USER_DIR` and update that profile's global `state.vscdb`. The "Disk import failed" error now includes the script's failure lines.
 - Chat export keeps the sidebar title and composer `capabilities` instead of replacing the title with the first message and dropping capabilities.
