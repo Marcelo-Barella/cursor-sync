@@ -25,6 +25,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from cursor_chat_io import (  # noqa: E402
     ACTIVATION_RESULT_PATH,
+    absolute_folder_path,
     build_bundle,
     cursor_config_root,
     discover_conversations,
@@ -51,8 +52,7 @@ class WorkspaceResolved:
 
 
 def folder_to_project_key(folder_fs_path: str) -> str:
-    p = Path(folder_fs_path).expanduser().resolve()
-    return str(p).replace("\\", "/").strip("/").replace("/", "-")
+    return absolute_folder_path(folder_fs_path).replace("\\", "/").strip("/").replace("/", "-")
 
 
 def state_db_path(workspace_storage_id: str) -> Path:
