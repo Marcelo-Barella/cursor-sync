@@ -69,6 +69,7 @@ let inMemoryAppSession: string | undefined;
 let pendingAuthCallbackUri: vscode.Uri | undefined;
 let appAuthActivateReady = false;
 const consumedAuthCodes = new Set<string>();
+const consumedAuthStateNonces = new Set<string>();
 let inFlightAuthCode: string | undefined;
 
 export const AUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -151,6 +152,10 @@ export function verifyAndConsumeAuthHandoff(
 ): AuthStateVerificationResult {
   const pending = pendingAuthHandoff;
 
+  if (pending && consumedAuthStateNonces.has(pending.nonce)) {
+    return { ok: false, message: "No login in progress. Start sign-in again." };
+  }
+
   if (!receivedState || receivedState.trim().length === 0) {
     return { ok: false, message: "Login callback did not include state." };
   }
@@ -169,6 +174,7 @@ export function verifyAndConsumeAuthHandoff(
   }
 
   pendingAuthHandoff = undefined;
+  consumedAuthStateNonces.add(pending.nonce);
   return { ok: true, redirectUri: pending.redirectUri };
 }
 
@@ -571,10 +577,10 @@ async function completeLoginWithCode(
   }
 }
 
-function handleAuthCallbackUri(
+async function handleAuthCallbackUri(
   context: vscode.ExtensionContext,
   uri: vscode.Uri
-): void {
+): Promise<void> {
   if (!isAuthCallbackUri(uri, context.extension.id)) {
     return;
   }
@@ -605,9 +611,9 @@ function handleAuthCallbackUri(
   }
   pendingAuthRedirectUriForExchange = stateResult.redirectUri;
   if (context.globalState) {
-    void clearPersistedAuthHandoff(context);
+    await clearPersistedAuthHandoff(context);
   }
-  void completeLoginWithCode(context, code, stateResult.redirectUri);
+  await completeLoginWithCode(context, code, stateResult.redirectUri);
 }
 
 export function consumePendingAuthCallback(context: vscode.ExtensionContext): void {
@@ -616,13 +622,13 @@ export function consumePendingAuthCallback(context: vscode.ExtensionContext): vo
   const pending = pendingAuthCallbackUri;
   pendingAuthCallbackUri = undefined;
   if (pending) {
-    handleAuthCallbackUri(context, pending);
+    void handleAuthCallbackUri(context, pending);
     return;
   }
 
   const argvUri = findAuthCallbackUriInArgv(nodeProcessArgv(), context.extension.id);
   if (argvUri) {
-    handleAuthCallbackUri(context, argvUri);
+    void handleAuthCallbackUri(context, argvUri);
   }
 }
 
@@ -816,7 +822,7 @@ export function registerAppAuthUriHandler(
         pendingAuthCallbackUri = uri;
         return;
       }
-      handleAuthCallbackUri(context, uri);
+      return handleAuthCallbackUri(context, uri);
     },
   });
 }

@@ -347,6 +347,22 @@ describe("app-auth sign-in URL and state", () => {
     expect(parsed.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 
+  it("verifyAndConsumeAuthHandoff rejects reused state nonce after success", async () => {
+    const { storePendingAuthHandoff, verifyAndConsumeAuthHandoff } = await import(
+      "../src/app-auth.js"
+    );
+    storePendingAuthHandoff(testRedirectUri, "once-state");
+    expect(verifyAndConsumeAuthHandoff("once-state")).toEqual({
+      ok: true,
+      redirectUri: testRedirectUri,
+    });
+    storePendingAuthHandoff(testRedirectUri, "once-state");
+    expect(verifyAndConsumeAuthHandoff("once-state")).toEqual({
+      ok: false,
+      message: "No login in progress. Start sign-in again.",
+    });
+  });
+
   it("verifyAndConsumeAuthHandoff accepts a matching nonce once", async () => {
     const { storePendingAuthHandoff, verifyAndConsumeAuthHandoff } = await import(
       "../src/app-auth.js"
