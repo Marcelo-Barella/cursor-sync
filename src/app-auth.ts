@@ -377,7 +377,7 @@ export async function getAppSession(
   context: vscode.ExtensionContext
 ): Promise<string | undefined> {
   if (context.globalState?.get<boolean>(PENDING_SECRET_CLEAR_KEY)) {
-    return undefined;
+    return inMemoryAppSession;
   }
   try {
     const secret = await withSecretStorageTimeout(
@@ -420,9 +420,6 @@ export async function setAppSession(
   token: string
 ): Promise<void> {
   await clearAppSessionExpiredMark(context);
-  if (context.globalState?.update) {
-    await context.globalState.update(PENDING_SECRET_CLEAR_KEY, undefined);
-  }
   const logger = getLogger();
   logger.appendLine(
     `[${new Date().toISOString()}] App session: storing to SecretStorage (${APP_SESSION_SECRET})...`
@@ -432,6 +429,9 @@ export async function setAppSession(
     logger.appendLine(
       `[${new Date().toISOString()}] App session: SecretStorage store completed`
     );
+    if (context.globalState?.update) {
+      await context.globalState.update(PENDING_SECRET_CLEAR_KEY, undefined);
+    }
     inMemoryAppSession = undefined;
   } catch (err) {
     const detail =

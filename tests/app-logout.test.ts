@@ -353,4 +353,25 @@ describe("darwin logout keychain", () => {
     expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBeUndefined();
     expect(await getAppSession(ctx as never)).toBe(token);
   });
+
+  it("keeps stale SecretStorage hidden while pending and store fails", async () => {
+    const {
+      setAppSession,
+      getAppSession,
+      PENDING_SECRET_CLEAR_KEY,
+    } = await import("../src/app-auth.js");
+    const stale = makeJwt({ email: "stale@example.com" });
+    const fresh = makeJwt({ email: "fresh@example.com" });
+    const ctx = makeContext();
+    await ctx.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
+    await ctx.secrets.store(APP_SESSION_SECRET, stale);
+    ctx.secrets.store = async () => {
+      throw new Error("keychain busy");
+    };
+
+    await setAppSession(ctx as never, fresh);
+
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBe(true);
+    expect(await getAppSession(ctx as never)).toBe(fresh);
+  });
 });

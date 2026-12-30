@@ -185,6 +185,35 @@ async function scanWorkspaceStorageForMatch(
   return sameDirectory;
 }
 
+async function adoptFolderSpellingFromWorkspaceStorage(
+  workspaceStorageId: string,
+  folderFsPath: string
+): Promise<string> {
+  const { cursorUser } = resolveExtensionSyncRoots();
+  const wj = path.join(
+    cursorUser,
+    "workspaceStorage",
+    workspaceStorageId,
+    "workspace.json"
+  );
+  const cursorFolder = await folderFromWorkspaceJson(wj);
+  if (!cursorFolder) {
+    return folderFsPath;
+  }
+  const resolvedCursor = path.resolve(cursorFolder);
+  if (resolvedCursor === folderFsPath) {
+    return folderFsPath;
+  }
+  const [callerId, cursorId] = await Promise.all([
+    directoryIdentity(folderFsPath),
+    directoryIdentity(resolvedCursor),
+  ]);
+  if (callerId && callerId === cursorId) {
+    return resolvedCursor;
+  }
+  return folderFsPath;
+}
+
 function buildWorkspaceIdentifier(
   wsId: string,
   folderFsPath: string
@@ -232,7 +261,12 @@ export async function resolveWorkspaceContext(
 
   folderFsPath = path.resolve(folderFsPath);
 
-  if (!workspaceStorageId) {
+  if (workspaceStorageId) {
+    folderFsPath = await adoptFolderSpellingFromWorkspaceStorage(
+      workspaceStorageId,
+      folderFsPath
+    );
+  } else {
     const { cursorUser } = resolveExtensionSyncRoots();
     const wsRoot = path.join(cursorUser, "workspaceStorage");
     const match = await scanWorkspaceStorageForMatch(wsRoot, folderFsPath);
