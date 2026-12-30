@@ -21,6 +21,7 @@ Test log: see PR / `macos-npm-test.log` artifact (`887` vitest tests, serial wor
 | SQLite `state.vscdb` | WAL + busy_timeout + python runner | Reads failed at once on a lock | Reads wait 5 s, writes retry; a failed merge no longer copies a backup over the live DB (all platforms); vitest `maxWorkers: 1` on darwin avoids subprocess mock cross-talk | `vitest.config.ts`, `tests/vitest.setup.ts` |
 | transport-chat skill install | Linux-only gate | Blocked on darwin | Linux + **darwin** install; scripts chmod via `chmod` | `src/install-skill-transport-chat.ts`, `tests/install-skill-transport-chat.test.ts` |
 | transport-chat `cursor_running()` | pgrep AppImage | macOS Cursor not detected | pgrep patterns for `Cursor.app` / `cursor` | `resources/transport-chat/scripts/transport_chat.py` |
+| transport-chat Python entrypoint | `import transport_chat` | **Broken** (`ACTIVATION_RESULT_PATH` not re-exported) | Module-level activation paths in `cursor_chat_io_common.py` | `tests/chat-sqlite-darwin.test.ts` |
 | SecretStorage / Keychain | VS Code API | Yes | Logout timeout messaging tested on darwin | `tests/app-logout.test.ts` |
 | VSIX packaging | `npm run package` | Not exercised | VSIX built; `cursor`/`code` CLI not on PATH in CI VM | `docs/macos-vsix-verify.md`, `cursor-sync-0.9.0-staging.14.vsix` |
 

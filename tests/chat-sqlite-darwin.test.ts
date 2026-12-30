@@ -335,6 +335,17 @@ describe("workspace folder identity", () => {
     await expectBothRuntimes(link, "ws-real", real);
   });
 
+  it("imports the bundled transport_chat entrypoint", async () => {
+    await execFileAsync(
+      "python3",
+      ["-c", "import transport_chat"],
+      {
+        cwd: path.join(repoRoot, "resources", "transport-chat", "scripts"),
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+      }
+    );
+  });
+
   it("matches case and Unicode variants only when the volume treats them as one folder", async (testContext) => {
     const opened = path.join(tmpRoot, "Caf\u00e9-Repo");
     const variant = path.join(tmpRoot, "cafe\u0301-repo");

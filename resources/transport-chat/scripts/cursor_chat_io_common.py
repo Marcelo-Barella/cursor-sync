@@ -208,6 +208,11 @@ def activation_result_path() -> Path:
     return activation_dir() / "result.json"
 
 
+ACTIVATION_DIR = activation_dir()
+ACTIVATION_PENDING_PATH = activation_pending_path()
+ACTIVATION_RESULT_PATH = activation_result_path()
+
+
 def __getattr__(name: str) -> Any:
     if name == "ACTIVATION_DIR":
         return activation_dir()
