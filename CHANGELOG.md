@@ -1,8 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## v0.9.0-staging.16
+
+### Security
+
+- Logging out of Cursor Sync storage removes the stored encrypted-sync key, so the next login asks for the passphrase or recovery key again. Logout fails visibly if the key cannot be removed from secure storage.
 
 ### Fixed
+
+- Chat import stops before writing anything when the Cursor `state.vscdb` it would update is missing. The error names the missing database and the `CURSOR_USER_DIR` in use. The output channel logs the extension version, script path, and state database targets for each import. A symlinked Cursor `User` directory no longer skips the global `cursorDiskKV` write.
+- The `sqlite3` CLI is used with `-safe` when it supports it. PATH entries starting with `~` are expanded, non-executable files and directories named `sqlite3` are skipped, a probe that cannot run is retried instead of being remembered for the session, and the output channel says whether the CLI was missing, failed to run, or does not support `-safe`.
+- Push, pull, and Sync Now ignore generated files (`__pycache__/`, `*.pyc`, `*.pyo`, `.DS_Store`), so Python bytecode under `~/.cursor/skills` no longer appears in the pull picker. Copies already in a remote manifest are ignored.
+- The Gist and Cursor Sync storage pull pickers use the same placeholder text.
+- Cursor Sync storage pull finishes applying the synced extension list before the next step runs.
 
 - Chat import works in Cursor profiles started with `--user-data-dir`: the bundled Python scripts receive the extension's `User` directory as `CURSOR_USER_DIR` and update that profile's global `state.vscdb`. The "Disk import failed" error now includes the script's failure lines.
 - Chat export keeps the sidebar title and composer `capabilities` instead of replacing the title with the first message and dropping capabilities.

@@ -19,7 +19,7 @@ When logged in, settings and selected `~/.cursor` assets sync through the Cursor
 | Feature | Description |
 |---------|-------------|
 | **Sign in** | **Cursor Sync: Log in to Cursor Sync** opens `cursor-sync.com` (or the staging site). Complete sign-in in the browser, then paste the one-time login code in the extension (**Enter Login Code**). |
-| **Sign out** | **Cursor Sync: Log out** clears the app session from SecretStorage. |
+| **Sign out** | **Cursor Sync: Log out** clears the app session and the stored encrypted-sync key from SecretStorage, so encrypted sync must be unlocked again after the next login. |
 | **E2E encryption** | Argon2id key derivation and AES-256-GCM envelopes for app storage and encrypted Gist exports when unlocked. Unlock, lock, change passphrase, and rotate recovery key from the sidebar or Command Palette. |
 | **Gist sync** | GitHub PAT-based private Gist sync still works alongside or without an app session (scheduler skips Gist quietly when no token is configured). |
 | **Sidebar theme** | `cursorSync.appearance.theme`: **system** (default), **dark**, or **light** for the Cursor Sync sidebar webview. |
@@ -56,6 +56,7 @@ The following are always excluded from sync:
 - `.cursor/blob_storage/`, `.cursor/Local Storage/`, `.cursor/Session Storage/`
 - `.cursor/Network/`, `.cursor/shared_proto_db/`, `.cursor/databases/`
 - `.cursor/TransportSecurity`, `.cursor/Cookies*`, `.cursor/*.db`, `.cursor/*.log`
+- Generated files anywhere in a synced root: `__pycache__/`, `*.pyc`, `*.pyo`, `.DS_Store` (also ignored when an older push left them in the remote manifest)
 - Any file exceeding the configurable size limit (default 512 KB)
 
 ## Setup
@@ -172,7 +173,8 @@ Single-conversation chat bundles (`type: chat-persistence`, `schemaVersion: 1`) 
 
 Works with the **transport-chat** skill (`~/.cursor/skills/transport-chat`):
 
-- **Disk** (transcripts, `store.db`, `state.vscdb`) — Python `cursor_chat_io.py` via `src/chat-transport-scripts.ts`; the extension does not merge `state.vscdb` when the skill is installed. The extension passes its Cursor `User` directory to the scripts as `CURSOR_USER_DIR`, so profiles started with `--user-data-dir` import into that profile's global `state.vscdb`. When running the scripts by hand against such a profile, set `CURSOR_USER_DIR=<user-data-dir>/User`. When a script fails, the **Cursor Sync** output channel shows its exit code and stderr (or its failure lines when stderr is empty), with your home directory shortened to `~`, tokens and passwords masked, and output capped at 60 lines.
+- **Disk** (transcripts, `store.db`, `state.vscdb`) — Python `cursor_chat_io.py` via `src/chat-transport-scripts.ts`; the extension does not merge `state.vscdb` when the skill is installed. The extension passes its Cursor `User` directory to the scripts as `CURSOR_USER_DIR`, so profiles started with `--user-data-dir` import into that profile's global `state.vscdb`. When running the scripts by hand against such a profile, set `CURSOR_USER_DIR=<user-data-dir>/User`. Before each import the output channel logs the extension version, the script path, `CURSOR_USER_DIR`, and whether the global and workspace `state.vscdb` exist. If either is missing, import stops before writing anything and names the missing file. When a script fails, the **Cursor Sync** output channel shows its exit code and stderr (or its failure lines when stderr is empty), with your home directory shortened to `~`, tokens and passwords masked, and output capped at 60 lines.
+- **`sqlite3` CLI**: chat database reads use the first executable `sqlite3` on `PATH` (entries starting with `~` are expanded) with `-safe` when the CLI supports it. The output channel logs whether the CLI supports `-safe`, does not support it, failed to run, or was not found.
 - **Without the `sqlite3` CLI**: chat database reads fall back to Python's `sqlite3` module and return the same values as the CLI, including `BLOB`-typed `composer.composerHeaders` and `composer.composerData` rows. If either value cannot be parsed, import leaves it unchanged and reports a warning instead of replacing it, so other chats in the sidebar are not lost.
 - **IDE** (`composer.createComposer`, `pending.json`, `result.json`) — this extension only.
 
