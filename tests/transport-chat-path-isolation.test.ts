@@ -67,6 +67,7 @@ describe("transport-chat path isolation", () => {
     const isoHome = await fs.mkdtemp(path.join(os.tmpdir(), "iso-home-"));
     const env = transportChatSubprocessEnv();
     env.HOME = isoHome;
+    env.USERPROFILE = isoHome;
     delete env.CURSOR_DOT_DIR;
 
     const py = [
@@ -82,8 +83,11 @@ describe("transport-chat path isolation", () => {
     });
     expect(res.status).toBe(0);
     const chats = res.stdout.trim();
-    expect(chats).toBe(path.join(isoHome, ".cursor", "chats"));
-    expect(chats).not.toContain(os.homedir());
+    const expected = path.join(isoHome, ".cursor", "chats");
+    expect(chats).toBe(expected);
+    expect(path.normalize(chats).toLowerCase().startsWith(path.normalize(isoHome).toLowerCase())).toBe(
+      true
+    );
   });
 
   it("python chats_root honors CURSOR_DOT_DIR over HOME/.cursor", async () => {

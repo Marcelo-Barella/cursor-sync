@@ -158,10 +158,37 @@ def escape_sql_literal(value: str) -> str:
     return value.replace("'", "''")
 
 
+def is_windows() -> bool:
+    return platform.system() == "Windows"
+
+
+def resolve_folder_path(folder: str) -> str:
+    """Absolute folder path, matching the extension's path.resolve on Windows.
+
+    Path.resolve() rewrites drive-letter case there, which changes the md5 chats key.
+    """
+    expanded = Path(folder).expanduser()
+    if is_windows():
+        return os.path.abspath(expanded)
+    return str(expanded.resolve())
+
+
+def long_path(path: Path) -> Path:
+    """Opt in to extended-length paths where Windows would apply the 260 character limit."""
+    text = os.path.abspath(path)
+    if not is_windows() or len(text) < 248 or text.startswith("\\\\"):
+        return path
+    return Path("\\\\?\\" + text)
+
+
 def effective_home() -> Path:
-    """Match extension resolveEffectiveUserHome + transportChatSubprocessEnv HOME."""
-    for key in ("HOME", "USERPROFILE"):
-        raw = os.environ.get(key, "").strip()
+    """Match extension resolveEffectiveUserHome + transportChatSubprocessEnv."""
+    if platform.system() == "Windows":
+        raw = os.environ.get("USERPROFILE", "").strip()
+        if raw:
+            return Path(raw).expanduser()
+    else:
+        raw = os.environ.get("HOME", "").strip()
         if raw:
             return Path(raw).expanduser()
     return Path.home()
@@ -251,7 +278,13 @@ def folder_path_from_workspace_uri(uri: str) -> str:
         from urllib.parse import unquote, urlparse
 
         parsed = urlparse(uri)
-        return unquote(parsed.path)
+        decoded = unquote(parsed.path)
+        if is_windows():
+            if parsed.netloc:
+                return os.path.normpath(f"//{unquote(parsed.netloc)}{decoded}")
+            if re.match(r"^/[A-Za-z]:", decoded):
+                return os.path.normpath(decoded[1:])
+        return decoded
     return uri
 
 
@@ -262,7 +295,7 @@ def resolve_workspace_context(
     workspace_storage_id: str | None = None
 
     if workspace_folder:
-        folder_fs_path = str(Path(workspace_folder).expanduser().resolve())
+        folder_fs_path = resolve_folder_path(workspace_folder)
 
     if state_db is not None:
         parts = state_db.parts
@@ -284,7 +317,7 @@ def resolve_workspace_context(
     if not folder_fs_path:
         return None
 
-    folder_fs_path = str(Path(folder_fs_path).resolve())
+    folder_fs_path = resolve_folder_path(folder_fs_path)
     chats_key = md5_folder_key(folder_fs_path)
 
     if workspace_storage_id is None:
@@ -299,15 +332,25 @@ def resolve_workspace_context(
                     folder = wdata.get("folder")
                     if not isinstance(folder, str):
                         continue
-                    if folder_path_from_workspace_uri(folder) == folder_fs_path:
+                    candidate = folder_path_from_workspace_uri(folder)
+                    if os.path.normcase(candidate) == os.path.normcase(folder_fs_path):
                         workspace_storage_id = ent.name
                         break
                 except (OSError, json.JSONDecodeError):
                     continue
 
     ws_id = workspace_storage_id or chats_key
-    sep = 1 if platform.system() == "win32" else 47
+    sep = 47
     external = Path(folder_fs_path).as_uri()
+    uri_path = folder_fs_path
+    if is_windows():
+        sep = 1
+        external = re.sub(
+            r"^file:///([A-Za-z]):",
+            lambda m: f"file:///{m.group(1).lower()}%3A",
+            external,
+        )
+        uri_path = re.sub(r"^([A-Za-z]:)", r"/\1", folder_fs_path.replace("\\", "/"))
     return WorkspaceContext(
         workspace_storage_id=ws_id,
         folder_fs_path=folder_fs_path,
@@ -319,7 +362,7 @@ def resolve_workspace_context(
                 "fsPath": folder_fs_path,
                 "_sep": sep,
                 "external": external,
-                "path": folder_fs_path,
+                "path": uri_path,
                 "scheme": "file",
             },
         },
@@ -674,7 +717,7 @@ def read_composer_header_entry(db_path: Path, conversation_id: str) -> dict[str,
 def count_store_db_blobs(store_path: Path) -> int | None:
     if not store_path.is_file():
         return None
-    conn = sqlite3.connect(f"file:{store_path.resolve()}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{store_path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         tables = {
             r[0]
@@ -698,10 +741,10 @@ def decode_store_db_index(store_bytes: bytes) -> dict[str, Any]:
         return out
 
     try:
-        with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
-            tmp.write(store_bytes)
-            tmp.flush()
-            conn = sqlite3.connect(f"file:{Path(tmp.name).resolve()}?mode=ro", uri=True)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_db = Path(tmp_dir).resolve() / "store.db"
+            tmp_db.write_bytes(store_bytes)
+            conn = sqlite3.connect(f"{tmp_db.as_uri()}?mode=ro", uri=True)
             try:
                 tables = {
                     r[0]

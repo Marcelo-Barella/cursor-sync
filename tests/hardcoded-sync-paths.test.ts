@@ -26,11 +26,12 @@ describe("sync path hardcoding guard (AST)", () => {
     const srcDir = path.join(repoRoot, "src");
     const offenders: string[] = [];
     for (const rel of collectSourceFiles(srcDir)) {
-      if (AST_ALLOWLIST.has(rel)) {
+      const normalizedRel = rel.replace(/\\/g, "/");
+      if (AST_ALLOWLIST.has(normalizedRel)) {
         continue;
       }
       const abs = path.join(repoRoot, rel);
-      offenders.push(...scanFileAt(abs, rel.replace(/\\/g, "/"), repoRoot));
+      offenders.push(...scanFileAt(abs, normalizedRel, repoRoot));
     }
     expect(offenders).toEqual([]);
   });

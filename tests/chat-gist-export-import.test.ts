@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { useTempHomeEnv } from "./temp-home-env.js";
 import {
   computeArtifactChecksum,
   encodeTranscriptArtifact,
@@ -53,7 +54,7 @@ let mockedHomeDir = "";
 let mockWorkspaceFolder = "";
 
 function folderToProjectKey(folderFsPath: string): string {
-  return path.resolve(folderFsPath).replace(/\\/g, "/").replace(/^\/+/, "").replace(/\//g, "-");
+  return path.resolve(folderFsPath).replace(/\\/g, "/").replace(/^([A-Za-z]):/, "$1").replace(/^\/+/, "").replace(/\//g, "-");
 }
 
 const mockRunDiskAndActivationVerify = vi.hoisted(() =>
@@ -403,6 +404,7 @@ async function setupExportConversation(
 
 describe("chat gist export and import", () => {
   let tmpRoot: string;
+  let restoreHomeEnv: () => void;
   let extensionContext: {
     globalStorageUri: { fsPath: string };
     globalState: { get: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
@@ -411,7 +413,7 @@ describe("chat gist export and import", () => {
   beforeEach(async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-chat-gist-"));
     mockedHomeDir = tmpRoot;
-    process.env.HOME = tmpRoot;
+    restoreHomeEnv = useTempHomeEnv(tmpRoot);
     mockWorkspaceFolder = path.join(tmpRoot, "workspace-repo");
     await fs.mkdir(mockWorkspaceFolder, { recursive: true });
     mockRunDiskAndActivationVerify.mockReset();
@@ -455,6 +457,7 @@ describe("chat gist export and import", () => {
   });
 
   afterEach(async () => {
+    restoreHomeEnv();
     await fs.rm(tmpRoot, { recursive: true, force: true });
     vi.resetModules();
   });

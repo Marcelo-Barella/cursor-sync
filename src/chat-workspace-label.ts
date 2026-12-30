@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { USER_LABEL_HOME_TILDE_PREFIX } from "./paths.js";
 import { resolveUserHomeDir } from "./sync-roots.js";
 
 export function formatDisplayPath(
@@ -12,7 +13,8 @@ export function formatDisplayPath(
     return "~";
   }
   if (normalized.startsWith(homeWithSep)) {
-    return "~" + path.sep + normalized.slice(homeWithSep.length);
+    const rel = normalized.slice(homeWithSep.length).split(path.sep).join("/");
+    return USER_LABEL_HOME_TILDE_PREFIX + rel;
   }
   return normalized;
 }

@@ -3,8 +3,8 @@ import * as path from "node:path";
 import ts from "typescript";
 
 export const AST_ALLOWLIST = new Set([
-  path.join("src", "paths.ts"),
-  path.join("src", "os-runtime.ts"),
+  "src/paths.ts",
+  "src/os-runtime.ts",
 ]);
 
 export const SOURCE_EXTS = [

@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { useTempHomeEnv } from "./temp-home-env.js";
 
 const env = vi.hoisted(() => ({
   home: "",
@@ -65,12 +66,18 @@ async function createTranscript(
 }
 
 describe("chat-editor-target", () => {
+  let restoreHomeEnv: () => void;
+
   beforeEach(async () => {
     env.home = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-chat-target-"));
-    process.env.HOME = env.home;
+    restoreHomeEnv = useTempHomeEnv(env.home);
     env.workspaceFolders = [];
     env.activeTabInput = undefined;
     vi.resetModules();
+  });
+
+  afterEach(() => {
+    restoreHomeEnv();
   });
 
   it("extracts a raw UUID string", async () => {

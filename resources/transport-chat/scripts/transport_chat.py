@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -31,8 +32,10 @@ from cursor_chat_io import (  # noqa: E402
     expected_tool_bubble_count_from_bundle,
     first_user_text,
     import_bundle,
+    is_windows,
     md5_folder_key,
     projects_root,
+    resolve_folder_path,
     resolve_workspace_context,
     verify_activation_checks,
     verify_checks_all_ok,
@@ -51,8 +54,8 @@ class WorkspaceResolved:
 
 
 def folder_to_project_key(folder_fs_path: str) -> str:
-    p = Path(folder_fs_path).expanduser().resolve()
-    return str(p).replace("\\", "/").strip("/").replace("/", "-")
+    normalized = resolve_folder_path(folder_fs_path).replace("\\", "/")
+    return re.sub(r"^([A-Za-z]):", r"\1", normalized).strip("/").replace("/", "-")
 
 
 def state_db_path(workspace_storage_id: str) -> Path:
@@ -171,6 +174,16 @@ def backup_global_state() -> Path:
 
 
 def cursor_running() -> bool:
+    if is_windows():
+        try:
+            r = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq Cursor.exe", "/NH"],
+                capture_output=True,
+                timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return b"cursor.exe" in r.stdout.lower()
     try:
         r = subprocess.run(
             ["pgrep", "-x", "cursor"],
@@ -197,7 +210,9 @@ def run_transport(args: argparse.Namespace) -> None:
     dest = resolve_workspace(args.destination)
     bundle_path = Path(args.bundle).expanduser() if args.bundle else None
     if bundle_path is None:
-        bundle_path = Path(f"/tmp/chat-transport-{args.conversation_id}.json")
+        bundle_path = (
+            Path(tempfile.gettempdir()) / f"chat-transport-{args.conversation_id}.json"
+        )
 
     print("=== Transport chat ===", file=sys.stderr)
     print(f"Source:      {src.folder_fs_path}", file=sys.stderr)
@@ -369,7 +384,7 @@ def main() -> None:
     p_run.add_argument("--source", required=True, help="Absolute source workspace folder")
     p_run.add_argument("--destination", required=True, help="Absolute destination workspace folder")
     p_run.add_argument("--conversation-id", required=True, help="UUID to transport")
-    p_run.add_argument("-o", "--bundle", help="Bundle JSON path (default /tmp/chat-transport-<uuid>.json)")
+    p_run.add_argument("-o", "--bundle", help="Bundle JSON path (default <temp dir>/chat-transport-<uuid>.json)")
     p_run.add_argument("--disk-only", action="store_true", help="Skip Phase B activation")
     p_run.add_argument("--skip-backup", action="store_true")
     p_run.add_argument("--skip-phase-a", action="store_true")

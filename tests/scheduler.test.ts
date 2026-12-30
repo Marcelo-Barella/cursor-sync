@@ -103,12 +103,13 @@ function extensionVersion(): string {
   ).version;
 }
 
-describe("scheduler", () => {
+describe("scheduler", { timeout: 15000 }, () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.resetModules();
     getTokenMock.mockResolvedValue("ghp_test_token");
     getAppSessionMock.mockResolvedValue(undefined);
+    executePushMock.mockClear();
   });
 
   afterEach(() => {

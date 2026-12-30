@@ -88,7 +88,7 @@ describe("chat persistence project picker labels", () => {
       description: string;
     }>;
     const localRow = picks.find((p) => p.description !== "skip");
-    expect(localRow!.label).toBe(path.join("~", "dev", "cursor-sync"));
+    expect(localRow!.label).toBe("~/dev/cursor-sync");
     expect(localRow!.description).toBe(projectDirName);
   });
 });

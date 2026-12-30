@@ -30,19 +30,21 @@ const mergeBundleFixture = path.join(
   "bundle.json"
 );
 
-const FIXTURE_REPO = "/tmp/cursor-sync-fixture-repo";
-const WS_STORAGE_ID = "f038a5d2e2e5594b5e779064d4feac57";
-const CHATS_KEY = "573b4babd5b2f206e06d748cd840b177";
+import { FIXTURE_REPO_DIR, FIXTURE_REPO_MD5 } from "./platform-fixture-paths.js";
+import { cursorUserDirUnderHome, useTempHomeEnv } from "./temp-home-env.js";
 
-const mockWorkspaceFolders = vi.hoisted(() => {
-  const repo = "/tmp/cursor-sync-fixture-repo";
+const WS_STORAGE_ID = "f038a5d2e2e5594b5e779064d4feac57";
+const CHATS_KEY = FIXTURE_REPO_MD5;
+
+const mockWorkspaceFolders = await vi.hoisted(async () => {
+  const { FIXTURE_REPO_DIR } = await import("./platform-fixture-paths.js");
   return [
-  {
-    uri: { fsPath: repo, scheme: "file" },
-    name: "fixture",
-    index: 0,
-  },
-];
+    {
+      uri: { fsPath: FIXTURE_REPO_DIR, scheme: "file" },
+      name: "fixture",
+      index: 0,
+    },
+  ];
 });
 
 vi.mock("vscode", async () => {
@@ -163,7 +165,7 @@ async function setupCursorHomeLayout(homeRoot: string): Promise<{
   globalStateDb: string;
   workspaceStateDb: string;
 }> {
-  const cursorUser = path.join(homeRoot, ".config", "Cursor", "User");
+  const cursorUser = cursorUserDirUnderHome(homeRoot);
   const globalStateDb = path.join(cursorUser, "globalStorage", "state.vscdb");
   const wsDir = path.join(cursorUser, "workspaceStorage", WS_STORAGE_ID);
   const workspaceStateDb = path.join(wsDir, "state.vscdb");
@@ -171,11 +173,11 @@ async function setupCursorHomeLayout(homeRoot: string): Promise<{
   await fs.mkdir(path.join(cursorUser, "globalStorage"), { recursive: true });
   await fs.mkdir(wsDir, { recursive: true });
   await fs.mkdir(path.join(homeRoot, ".cursor", "chats"), { recursive: true });
-  await fs.mkdir(FIXTURE_REPO, { recursive: true });
+  await fs.mkdir(FIXTURE_REPO_DIR, { recursive: true });
 
   await fs.writeFile(
     path.join(wsDir, "workspace.json"),
-    JSON.stringify({ folder: pathToFileUri(FIXTURE_REPO) }),
+    JSON.stringify({ folder: pathToFileUri(FIXTURE_REPO_DIR) }),
     "utf8"
   );
 
@@ -245,7 +247,7 @@ async function buildGoldenBundleWithStore(): Promise<ChatBundle> {
 
 describe("chat-import-v2 integration", () => {
   let tempHome: string;
-  let savedHome: string | undefined;
+  let restoreHomeEnv: () => void;
   let savedXdg: string | undefined;
   let layout: Awaited<ReturnType<typeof setupCursorHomeLayout>>;
 
@@ -262,26 +264,21 @@ describe("chat-import-v2 integration", () => {
 
   beforeEach(async () => {
     tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-import-v2-"));
-    savedHome = process.env.HOME;
     savedXdg = process.env.XDG_CONFIG_HOME;
-    process.env.HOME = tempHome;
+    restoreHomeEnv = useTempHomeEnv(tempHome);
     delete process.env.XDG_CONFIG_HOME;
 
     layout = await setupCursorHomeLayout(tempHome);
     mockWorkspaceFolders.length = 0;
     mockWorkspaceFolders.push({
-      uri: { fsPath: FIXTURE_REPO, scheme: "file" },
+      uri: { fsPath: FIXTURE_REPO_DIR, scheme: "file" },
       name: "fixture",
       index: 0,
     });
   });
 
   afterEach(async () => {
-    if (savedHome !== undefined) {
-      process.env.HOME = savedHome;
-    } else {
-      delete process.env.HOME;
-    }
+    restoreHomeEnv();
     if (savedXdg !== undefined) {
       process.env.XDG_CONFIG_HOME = savedXdg;
     } else {
@@ -304,14 +301,14 @@ describe("chat-import-v2 integration", () => {
     } as unknown as import("vscode").ExtensionContext;
 
     const result = await restoreChatBundle(context, bundle, { report: () => {} }, {
-      workspaceFolder: FIXTURE_REPO,
+      workspaceFolder: FIXTURE_REPO_DIR,
       syncGlobal: true,
     });
 
     expect(result.storeWritten).toBe(true);
     expect(result.storeWorkspaceKey).toBe(CHATS_KEY);
     expect(result.sidebarMerged).toBe(true);
-    expect(CHATS_KEY).toBe(md5FolderKey(path.resolve(FIXTURE_REPO)));
+    expect(CHATS_KEY).toBe(md5FolderKey(path.resolve(FIXTURE_REPO_DIR)));
 
     const storePath = path.join(
       tempHome,
@@ -365,7 +362,7 @@ describe("chat-import-v2 integration", () => {
     );
     expect(row?.workspaceIdentifier).toMatchObject({
       id: WS_STORAGE_ID,
-      uri: { fsPath: path.resolve(FIXTURE_REPO) },
+      uri: { fsPath: path.resolve(FIXTURE_REPO_DIR) },
     });
     expect(layout.globalStateDb.startsWith(tempHome)).toBe(true);
   });
@@ -388,10 +385,10 @@ describe("chat-import-v2 integration", () => {
     } as unknown as import("vscode").ExtensionContext;
 
     await restoreChatBundle(context, bundle, { report: () => {} }, {
-      workspaceFolder: FIXTURE_REPO,
+      workspaceFolder: FIXTURE_REPO_DIR,
     });
 
-    const wsCtx = await requireCtx({ workspaceFolder: FIXTURE_REPO });
+    const wsCtx = await requireCtx({ workspaceFolder: FIXTURE_REPO_DIR });
     expect(wsCtx.workspaceStorageId).toBe(WS_STORAGE_ID);
     expect(wsCtx.chatsWorkspaceKey).toBe(CHATS_KEY);
 

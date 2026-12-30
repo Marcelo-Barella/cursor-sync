@@ -48,8 +48,9 @@ def _make_store_db_bytes(
         },
         separators=(",", ":"),
     )
-    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
-        conn = sqlite3.connect(tmp.name)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        db_path = Path(tmp_dir) / "store.db"
+        conn = sqlite3.connect(db_path)
         try:
             conn.execute("CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB)")
             conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
@@ -62,7 +63,7 @@ def _make_store_db_bytes(
             conn.commit()
         finally:
             conn.close()
-        return Path(tmp.name).read_bytes()
+        return db_path.read_bytes()
 
 
 class TestPartialState(unittest.TestCase):

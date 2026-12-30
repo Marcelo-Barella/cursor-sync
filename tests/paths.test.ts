@@ -5,13 +5,28 @@ import * as os from "node:os";
 
 vi.mock("vscode", () => import("./__mocks__/vscode.js"));
 
+function restoreProcessEnv(original: NodeJS.ProcessEnv): void {
+  for (const key of Object.keys(process.env)) {
+    if (!Object.prototype.hasOwnProperty.call(original, key)) {
+      delete process.env[key];
+    }
+  }
+  for (const [key, value] of Object.entries(original)) {
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
+  }
+}
+
 describe("paths", () => {
   const originalPlatform = process.platform;
   const originalEnv = { ...process.env };
 
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform });
-    process.env = { ...originalEnv };
+    restoreProcessEnv(originalEnv);
   });
 
   describe("resolveSyncRoots", () => {
@@ -27,9 +42,41 @@ describe("paths", () => {
       expect(roots.dotCursor).toBe(path.join("C:\\Users\\test", ".cursor"));
     });
 
-    it("resolves macOS paths", async () => {
+    it("resolves win32 cursorUser from APPDATA", async () => {
       const { resolveSyncRoots } = await import("../src/paths.js");
-      const home = os.homedir();
+      process.env["APPDATA"] = "C:\\Users\\win32-appdata\\AppData\\Roaming";
+      process.env["USERPROFILE"] = "C:\\Users\\win32-appdata";
+      process.env["HOME"] = "C:\\Users\\ignored-home";
+
+      const roots = resolveSyncRoots("win32");
+      expect(roots.cursorUser).toBe(
+        path.join("C:\\Users\\win32-appdata\\AppData\\Roaming", "Cursor", "User")
+      );
+      expect(roots.dotCursor).toBe(path.join("C:\\Users\\win32-appdata", ".cursor"));
+    });
+
+    it("falls back to USERPROFILE AppData Roaming when APPDATA is unset", async () => {
+      const { resolveSyncRoots } = await import("../src/paths.js");
+      delete process.env["APPDATA"];
+      process.env["USERPROFILE"] = "C:\\Users\\win32-fallback";
+
+      const roots = resolveSyncRoots("win32");
+      expect(roots.cursorUser).toBe(
+        path.join("C:\\Users\\win32-fallback", "AppData", "Roaming", "Cursor", "User")
+      );
+      expect(roots.dotCursor).toBe(path.join("C:\\Users\\win32-fallback", ".cursor"));
+    });
+
+    it("prefers USERPROFILE over HOME for win32 home resolution", async () => {
+      const { resolveEffectiveUserHome } = await import("../src/paths.js");
+      process.env["HOME"] = "C:\\Users\\ignored-home";
+      process.env["USERPROFILE"] = "C:\\Users\\win32-profile";
+      expect(resolveEffectiveUserHome("win32")).toBe("C:\\Users\\win32-profile");
+    });
+
+    it("resolves macOS paths", async () => {
+      const { resolveSyncRoots, resolveEffectiveUserHome } = await import("../src/paths.js");
+      const home = resolveEffectiveUserHome("darwin");
 
       const roots = resolveSyncRoots("darwin");
       expect(roots.cursorUser).toBe(
@@ -39,9 +86,9 @@ describe("paths", () => {
     });
 
     it("resolves Linux paths with default XDG", async () => {
-      const { resolveSyncRoots } = await import("../src/paths.js");
+      const { resolveSyncRoots, resolveEffectiveUserHome } = await import("../src/paths.js");
       delete process.env["XDG_CONFIG_HOME"];
-      const home = os.homedir();
+      const home = resolveEffectiveUserHome("linux");
 
       const roots = resolveSyncRoots("linux");
       expect(roots.cursorUser).toBe(
@@ -114,6 +161,75 @@ describe("paths", () => {
       );
       expect(gistFileNameToSyncKey("dot-cursor--skills--coding--template.txt")).toBe(
         "dot-cursor/skills/coding/template.txt"
+      );
+    });
+
+    it("normalizes nested sync keys to forward slashes for gist file names", async () => {
+      const { syncKeyToGistFileName, gistFileNameToSyncKey } = await import("../src/paths.js");
+      const syncKey = "cursor-user/snippets/ts.json";
+      const gistName = syncKeyToGistFileName(syncKey);
+      expect(gistName).toBe("cursor-user--snippets--ts.json");
+      expect(gistName.includes("/")).toBe(false);
+      expect(gistName.includes("\\")).toBe(false);
+      expect(gistFileNameToSyncKey(gistName)).toBe(syncKey);
+    });
+  });
+
+  describe("globalStateVscdbPathsFromRoots", () => {
+    it("includes Cursor Nightly state.vscdb for platform-native Cursor User roots", async () => {
+      const { globalStateVscdbPathsFromRoots, workspaceStorageRootsFromCursorUser } =
+        await import("../src/paths.js");
+      const cursorUser = path.join("CursorRoot", "Cursor", "User");
+      const roots = {
+        cursorUser,
+        dotCursor: path.join("CursorRoot", ".cursor"),
+      };
+      const dbPaths = globalStateVscdbPathsFromRoots(roots);
+      expect(dbPaths[0]).toBe(path.join(cursorUser, "globalStorage", "state.vscdb"));
+      expect(dbPaths).toHaveLength(2);
+      expect(dbPaths[1]).toBe(
+        path.join("CursorRoot", "Cursor Nightly", "User", "globalStorage", "state.vscdb")
+      );
+      expect(workspaceStorageRootsFromCursorUser(cursorUser)).toEqual([
+        path.join(cursorUser, "workspaceStorage"),
+        path.join("CursorRoot", "Cursor Nightly", "User", "workspaceStorage"),
+      ]);
+    });
+
+    it.runIf(process.platform === "win32")(
+      "maps backslash Cursor User roots to Cursor Nightly paths",
+      async () => {
+        const { globalStateVscdbPathsFromRoots, workspaceStorageRootsFromCursorUser } =
+          await import("../src/paths.js");
+        const cursorUser = "C:\\Users\\test\\AppData\\Roaming\\Cursor\\User";
+        const dbPaths = globalStateVscdbPathsFromRoots({
+          cursorUser,
+          dotCursor: "C:\\Users\\test\\.cursor",
+        });
+        expect(dbPaths).toEqual([
+          "C:\\Users\\test\\AppData\\Roaming\\Cursor\\User\\globalStorage\\state.vscdb",
+          "C:\\Users\\test\\AppData\\Roaming\\Cursor Nightly\\User\\globalStorage\\state.vscdb",
+        ]);
+        expect(workspaceStorageRootsFromCursorUser(cursorUser)).toEqual([
+          "C:\\Users\\test\\AppData\\Roaming\\Cursor\\User\\workspaceStorage",
+          "C:\\Users\\test\\AppData\\Roaming\\Cursor Nightly\\User\\workspaceStorage",
+        ]);
+      }
+    );
+  });
+
+  describe("syncKeyToAbsolutePath", () => {
+    it("joins forward-slash sync keys onto native roots", async () => {
+      const { syncKeyToAbsolutePath } = await import("../src/paths.js");
+      const roots = {
+        cursorUser: path.join("sync-root", "Cursor", "User"),
+        dotCursor: path.join("sync-root", ".cursor"),
+      };
+      expect(syncKeyToAbsolutePath("cursor-user/snippets/ts.json", roots)).toBe(
+        path.join(roots.cursorUser, "snippets", "ts.json")
+      );
+      expect(syncKeyToAbsolutePath("dot-cursor/skills/coding/SKILL.md", roots)).toBe(
+        path.join(roots.dotCursor, "skills", "coding", "SKILL.md")
       );
     });
   });
@@ -190,6 +306,10 @@ describe("paths", () => {
 
       expect(keys).not.toContain("dot-cursor/extensions/ext.json");
       expect(keys).not.toContain("dot-cursor/logs/app.log");
+      for (const key of keys) {
+        expect(key.includes("\\")).toBe(false);
+        expect(key.includes("/")).toBe(true);
+      }
     });
 
     it("excludes files exceeding max size", async () => {

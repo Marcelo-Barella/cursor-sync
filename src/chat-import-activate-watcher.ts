@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
-import * as path from "node:path";
 import * as vscode from "vscode";
 import { getLogger } from "./diagnostics.js";
+import { isSameFsPath } from "./os-runtime.js";
 import {
   archiveFailedPending,
   defaultActivationPaths,
@@ -30,12 +30,11 @@ export function activationWorkspaceMatches(
   workspaceFolder: string,
   folders: readonly vscode.WorkspaceFolder[] | undefined
 ): boolean {
-  const target = path.resolve(workspaceFolder);
   if (!folders?.length) {
     return false;
   }
   for (const wf of folders) {
-    if (path.resolve(wf.uri.fsPath) === target) {
+    if (isSameFsPath(wf.uri.fsPath, workspaceFolder)) {
       return true;
     }
   }

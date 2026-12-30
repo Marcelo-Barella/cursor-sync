@@ -4,6 +4,7 @@ import { constants as fsConstants } from "node:fs";
 import * as path from "node:path";
 import type * as vscode from "vscode";
 import * as vscodeApi from "vscode";
+import { isWin32Platform } from "./os-runtime.js";
 import { getLogger } from "./diagnostics.js";
 import type { ResolvedSyncRoots } from "./app-config-sync-path-safety.js";
 import { expectedBackupDirForJournal } from "./app-config-journal-validate.js";
@@ -57,21 +58,40 @@ export function newJournalId(): string {
 }
 
 async function fsyncFile(filePath: string): Promise<void> {
+  if (isWin32Platform()) {
+    return;
+  }
   const handle = await fs.open(filePath, fsConstants.O_RDONLY);
   try {
     await handle.sync();
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? String((err as NodeJS.ErrnoException).code) : "";
+    if (code === "EPERM" || code === "EINVAL") {
+      return;
+    }
+    throw err;
   } finally {
     await handle.close();
   }
 }
 
 async function fsyncParentDir(filePath: string): Promise<void> {
+  if (isWin32Platform()) {
+    return;
+  }
   const dir = path.dirname(filePath);
-  const handle = await fs.open(dir, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY);
+  let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
   try {
+    handle = await fs.open(dir, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY);
     await handle.sync();
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? String((err as NodeJS.ErrnoException).code) : "";
+    if (code === "EPERM" || code === "EINVAL" || code === "ENOENT") {
+      return;
+    }
+    throw err;
   } finally {
-    await handle.close();
+    await handle?.close();
   }
 }
 

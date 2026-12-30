@@ -558,6 +558,101 @@ describe("app-auth session storage", () => {
     vi.unstubAllGlobals();
   });
 
+  describe("callback after an editor restart", () => {
+    async function restartWithPersistedHandoff(issuedAtMs = Date.now()) {
+      const globalStore = new Map<string, unknown>();
+      const extCtx = {
+        ...makeSecretsContext(),
+        extension: { id: "MarceloBarella.cursor-sync" },
+        globalState: {
+          get: (key: string) => globalStore.get(key),
+          update: async (key: string, value: unknown) => {
+            globalStore.set(key, value);
+          },
+        },
+        subscriptions: [] as unknown[],
+      };
+      const beforeRestart = await import("../src/app-auth.js");
+      beforeRestart.storePendingAuthHandoff(
+        testRedirectUri,
+        "persisted-state",
+        issuedAtMs,
+        extCtx as never
+      );
+
+      vi.resetModules();
+      showErrorMessageMock.mockReset();
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ token: "jwt-after-restart" }),
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const afterRestart = await import("../src/app-auth.js");
+      afterRestart.registerAppAuthUriHandler(extCtx as never);
+      afterRestart.consumePendingAuthCallback(extCtx as never);
+      return { fetchMock };
+    }
+
+    function tokenExchangeCalls(fetchMock: ReturnType<typeof vi.fn>) {
+      return fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/auth/token"));
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("exchanges the code once using the persisted state", async () => {
+      const { fetchMock } = await restartWithPersistedHandoff();
+      const uri = makeAuthUri(
+        "MarceloBarella.cursor-sync",
+        "code=cold-code&state=persisted-state"
+      );
+
+      latestUriHandler().handleUri(uri);
+      await vi.waitFor(() => expect(tokenExchangeCalls(fetchMock)).toHaveLength(1));
+      expect(tokenExchangeCalls(fetchMock)[0]?.[1]).toMatchObject({
+        body: JSON.stringify({ code: "cold-code", redirect_uri: testRedirectUri }),
+      });
+
+      latestUriHandler().handleUri(uri);
+      expect(showErrorMessageMock).toHaveBeenCalledWith(
+        "No login in progress. Start sign-in again."
+      );
+      expect(tokenExchangeCalls(fetchMock)).toHaveLength(1);
+    });
+
+    it("rejects a mismatched state and invalidates the persisted handoff", async () => {
+      const { fetchMock } = await restartWithPersistedHandoff();
+
+      latestUriHandler().handleUri(
+        makeAuthUri("MarceloBarella.cursor-sync", "code=x&state=wrong-state")
+      );
+      expect(showErrorMessageMock).toHaveBeenCalledWith(
+        "Login state did not match. Start sign-in again."
+      );
+
+      latestUriHandler().handleUri(
+        makeAuthUri("MarceloBarella.cursor-sync", "code=x&state=persisted-state")
+      );
+      expect(showErrorMessageMock).toHaveBeenLastCalledWith(
+        "No login in progress. Start sign-in again."
+      );
+      expect(tokenExchangeCalls(fetchMock)).toHaveLength(0);
+    });
+
+    it("rejects an expired persisted handoff", async () => {
+      const { fetchMock } = await restartWithPersistedHandoff(Date.now() - 11 * 60 * 1000);
+
+      latestUriHandler().handleUri(
+        makeAuthUri("MarceloBarella.cursor-sync", "code=x&state=persisted-state")
+      );
+      expect(showErrorMessageMock).toHaveBeenCalledWith(
+        "No login in progress. Start sign-in again."
+      );
+      expect(tokenExchangeCalls(fetchMock)).toHaveLength(0);
+    });
+  });
+
   it("executeEnterAppAuthCode exchanges pasted code with persisted redirect_uri", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

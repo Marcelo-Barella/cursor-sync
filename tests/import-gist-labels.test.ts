@@ -66,7 +66,7 @@ describe("import gist workspace picker labels", () => {
       label: string;
       description: string;
     }>;
-    expect(firstPickArg[0]!.label).toBe(path.join("~", "repo"));
+    expect(firstPickArg[0]!.label).toBe("~/repo");
     expect(firstPickArg[0]!.description).toBe(key);
   });
 });

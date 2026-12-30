@@ -40,8 +40,9 @@ describe("formatDisplayPath", () => {
 
   it("returns absolute path when outside home", async () => {
     const { formatDisplayPath } = await import("../src/chat-workspace-label.js");
-    const abs = "/var/lib/cursor/proj";
-    expect(formatDisplayPath(abs, "/home/user")).toBe(abs);
+    const home = path.join(os.tmpdir(), "format-display-home");
+    const abs = path.join(os.tmpdir(), "format-display-outside", "proj");
+    expect(formatDisplayPath(abs, home)).toBe(path.resolve(abs));
   });
 });
 

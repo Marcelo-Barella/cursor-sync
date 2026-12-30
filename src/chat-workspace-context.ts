@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import { USER_LABEL_DOT_CURSOR, USER_LABEL_DOT_CURSOR_CHATS, USER_LABEL_DOT_CURSOR_PROJECTS, USER_LABEL_HOME_TILDE_PREFIX } from "./paths.js";
-import { isWin32Platform } from "./os-runtime.js";
+import { isSameFsPath, isWin32Platform } from "./os-runtime.js";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveExtensionSyncRoots, resolveUserHomeDir } from "./sync-roots.js";
 
 export function stateDbPathForWorkspaceStorageId(workspaceStorageId: string): string {
@@ -44,13 +44,22 @@ export function md5FolderKey(folderFsPath: string): string {
 /** Same encoding as transport-chat `folder_to_project_key` (~/.cursor/projects/<name>). */
 export function folderToProjectKey(folderFsPath: string): string {
   const resolved = path.resolve(folderFsPath);
-  return resolved.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\//g, "-");
+  return resolved
+    .replace(/\\/g, "/")
+    .replace(/^([A-Za-z]):/, "$1")
+    .replace(/^\/+/, "")
+    .replace(/\//g, "-");
 }
 
 export function folderPathFromWorkspaceUri(uri: string): string {
   if (uri.startsWith("file://")) {
     const parsed = new URL(uri);
-    return decodeURIComponent(parsed.pathname);
+    const decoded = decodeURIComponent(parsed.pathname);
+    // fileURLToPath throws on Windows for drive-less URIs, which appear in bundles exported elsewhere.
+    if (isWin32Platform() && (parsed.hostname || /^\/[A-Za-z]:/.test(decoded))) {
+      return fileURLToPath(uri);
+    }
+    return decoded;
   }
   return uri;
 }
@@ -83,7 +92,7 @@ export async function folderFromWorkspaceJson(
     const data = JSON.parse(raw) as { folder?: unknown };
     const folder = data.folder;
     if (typeof folder === "string") {
-      return folderPathFromWorkspaceUri(folder);
+      return path.resolve(folderPathFromWorkspaceUri(folder));
     }
   } catch {
     return undefined;
@@ -147,7 +156,7 @@ async function scanWorkspaceStorageForId(
     if (folder === undefined) {
       continue;
     }
-    if (path.resolve(folder) === folderFsPath) {
+    if (isSameFsPath(folder, folderFsPath)) {
       return ent;
     }
   }
@@ -158,8 +167,16 @@ function buildWorkspaceIdentifier(
   wsId: string,
   folderFsPath: string
 ): WorkspaceIdentifier {
-  const sep = isWin32Platform() ? 1 : 47;
-  const external = pathToFileURL(folderFsPath).href;
+  const isWin32 = isWin32Platform();
+  const sep = isWin32 ? 1 : 47;
+  const href = pathToFileURL(folderFsPath).href;
+  // VS Code serializes Windows folders as path "/C:/dir" and external "file:///c%3A/dir".
+  const external = isWin32
+    ? href.replace(/^file:\/\/\/([A-Za-z]):/, (_match, drive: string) => `file:///${drive.toLowerCase()}%3A`)
+    : href;
+  const uriPath = isWin32
+    ? folderFsPath.replace(/\\/g, "/").replace(/^([A-Za-z]:)/, "/$1")
+    : folderFsPath;
   return {
     id: wsId,
     uri: {
@@ -167,7 +184,7 @@ function buildWorkspaceIdentifier(
       fsPath: folderFsPath,
       _sep: sep,
       external,
-      path: folderFsPath,
+      path: uriPath,
       scheme: "file",
     },
   };

@@ -58,13 +58,34 @@ export async function resolveLiveStateDbPath(
   return resolveWorkspaceStateDbPath(id, context);
 }
 
+const LOCKED_COPY_RETRY_DELAYS_MS = [100, 250, 500, 1000];
+
+/**
+ * SQLite locks a byte range at the 1 GiB offset while writing. On Windows that lock is mandatory,
+ * so copying a larger live database fails with EBUSY until the writer commits.
+ */
+async function copyFileWhenUnlocked(source: string, dest: string): Promise<void> {
+  for (const delayMs of LOCKED_COPY_RETRY_DELAYS_MS) {
+    try {
+      await fs.copyFile(source, dest);
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBUSY") {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  await fs.copyFile(source, dest);
+}
+
 export async function copyStateDbTriple(
   liveDbPath: string,
   destDir: string
 ): Promise<{ main: string; wal?: string; shm?: string }> {
   await fs.mkdir(destDir, { recursive: true });
   const outMain = path.join(destDir, "state.vscdb");
-  await fs.copyFile(liveDbPath, outMain);
+  await copyFileWhenUnlocked(liveDbPath, outMain);
   const walSrc = `${liveDbPath}-wal`;
   const shmSrc = `${liveDbPath}-shm`;
   let wal: string | undefined;

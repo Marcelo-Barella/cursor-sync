@@ -576,7 +576,13 @@ function handleAuthCallbackUri(
     );
     return;
   }
+  if (!pendingAuthHandoff && context.globalState) {
+    pendingAuthHandoff = readPersistedAuthHandoff(context);
+  }
   const stateResult = verifyAndConsumeAuthHandoff(extractAuthStateFromUri(uri));
+  if (context.globalState) {
+    void clearPersistedAuthHandoff(context);
+  }
   if (!stateResult.ok) {
     vscode.window.showErrorMessage(stateResult.message);
     return;

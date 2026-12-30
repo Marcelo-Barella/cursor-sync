@@ -28,8 +28,11 @@ import {
 
 const mockResolveSyncRoots = vi.mocked(resolveSyncRoots);
 
-const FIXTURE_REPO = "/tmp/cursor-sync-fixture-repo";
-const FIXTURE_MD5 = "573b4babd5b2f206e06d748cd840b177";
+import {
+  FIXTURE_REPO_DIR,
+  FIXTURE_REPO_MD5,
+  md5OfResolvedDir,
+} from "./platform-fixture-paths.js";
 
 function pythonMd5FolderKey(folderFsPath: string): string {
   return createHash("md5").update(folderFsPath, "utf8").digest("hex");
@@ -38,25 +41,31 @@ function pythonMd5FolderKey(folderFsPath: string): string {
 describe("chat-workspace-context", () => {
   describe("md5FolderKey", () => {
     it("matches Python md5_folder_key for resolved absolute path", () => {
-      const resolved = path.resolve(FIXTURE_REPO);
-      expect(md5FolderKey(resolved)).toBe(FIXTURE_MD5);
+      const resolved = path.resolve(FIXTURE_REPO_DIR);
+      expect(md5FolderKey(resolved)).toBe(FIXTURE_REPO_MD5);
       expect(md5FolderKey(resolved)).toBe(pythonMd5FolderKey(resolved));
     });
 
     it("uses UTF-8 encoding of path string (no normalization beyond caller)", () => {
-      const key = md5FolderKey("/tmp/cursor-sync-fixture-repo");
-      expect(key).toBe(FIXTURE_MD5);
+      const resolved = path.resolve(FIXTURE_REPO_DIR);
+      expect(md5FolderKey(resolved)).toBe(md5OfResolvedDir(FIXTURE_REPO_DIR));
     });
   });
 
   describe("folderPathFromWorkspaceUri", () => {
     it("decodes file:// URIs like Python folder_path_from_workspace_uri", () => {
-      expect(folderPathFromWorkspaceUri("file:///home/user/proj")).toBe(
-        "/home/user/proj"
-      );
-      expect(folderPathFromWorkspaceUri("file:///tmp/foo%20bar")).toBe(
-        "/tmp/foo bar"
-      );
+      if (process.platform === "win32") {
+        const raw = path.join("C:\\Users\\test", "foo bar");
+        const uri = pathToFileUri(raw);
+        expect(folderPathFromWorkspaceUri(uri)).toBe(path.resolve(raw));
+      } else {
+        expect(folderPathFromWorkspaceUri("file:///home/user/proj")).toBe(
+          "/home/user/proj"
+        );
+        expect(folderPathFromWorkspaceUri("file:///tmp/foo%20bar")).toBe(
+          "/tmp/foo bar"
+        );
+      }
     });
 
     it("returns raw path when not a file URI", () => {
@@ -104,7 +113,11 @@ describe("chat-workspace-context", () => {
       expect(ctx!.workspaceStorageId).toBe(ctx!.chatsWorkspaceKey);
       expect(ctx!.workspaceIdentifier.id).toBe(ctx!.chatsWorkspaceKey);
       expect(ctx!.workspaceIdentifier.uri.fsPath).toBe(resolved);
-      expect(ctx!.workspaceIdentifier.uri.path).toBe(resolved);
+      const expectedUriPath =
+        process.platform === "win32"
+          ? resolved.replace(/\\/g, "/").replace(/^([A-Za-z]:)/, "/$1")
+          : resolved;
+      expect(ctx!.workspaceIdentifier.uri.path).toBe(expectedUriPath);
       expect(ctx!.workspaceIdentifier.uri.scheme).toBe("file");
       expect(ctx!.workspaceIdentifier.uri.$mid).toBe(1);
       expect(ctx!.workspaceIdentifier.uri._sep).toBe(

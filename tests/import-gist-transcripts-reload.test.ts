@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { useTempHomeEnv } from "./temp-home-env.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -145,11 +146,13 @@ function buildV1Manifest(projectKey: string, relativePath: string, content: stri
 
 describe("import gist transcripts reload prompt", () => {
   let tmpRoot: string;
+  let restoreHomeEnv: () => void;
   let extensionContext: { globalStorageUri: { fsPath: string } };
 
   beforeEach(async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-gist-transcript-reload-"));
     mockedHomeDir = tmpRoot;
+    restoreHomeEnv = useTempHomeEnv(tmpRoot);
     mockWorkspaceFolder = path.join(tmpRoot, "workspace-repo");
     await fs.mkdir(mockWorkspaceFolder, { recursive: true });
     await fs.mkdir(path.join(tmpRoot, ".cursor", "chats", "ws-reload"), { recursive: true });
@@ -178,6 +181,7 @@ describe("import gist transcripts reload prompt", () => {
   });
 
   afterEach(async () => {
+    restoreHomeEnv();
     await fs.rm(tmpRoot, { recursive: true, force: true });
     vi.resetModules();
   });

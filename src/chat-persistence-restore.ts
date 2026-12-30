@@ -96,14 +96,19 @@ export async function ensurePythonReady(): Promise<string> {
   }
   const config = vscode.workspace.getConfiguration("cursorSync");
   const configured = config.get<string>("chatImport.pythonPath")?.trim();
-  const candidates = configured ? [configured] : ["python3", "python"];
+  const {
+    pythonCommandCandidates,
+    pythonLauncherArgs,
+    registerConfiguredAbsolutePythonPath,
+    spawnSyncCapture,
+  } = await import("./os-runtime.js");
+  const candidates = configured ? [configured] : pythonCommandCandidates();
   for (const cand of candidates) {
     try {
-      const { registerConfiguredAbsolutePythonPath, spawnSyncCapture } = await import(
-        "./os-runtime.js"
-      );
       registerConfiguredAbsolutePythonPath(cand);
-      const res = spawnSyncCapture(cand, ["--version"], { encoding: "utf-8" });
+      const res = spawnSyncCapture(cand, [...pythonLauncherArgs(cand), "--version"], {
+        encoding: "utf-8",
+      });
       if (res.status === 0) {
         pythonInterpreterMemo = cand;
         return cand;
@@ -365,8 +370,9 @@ export async function restoreChatBundle(
 
   const extensionPath = context.extensionUri?.fsPath;
 
+  let pythonCommand: string;
   try {
-    await ensurePythonReady();
+    pythonCommand = await ensurePythonReady();
   } catch (err) {
     throw new Error(
       err instanceof Error ? err.message : "Python 3 not available; set cursorSync.chatImport.pythonPath or install python3."
@@ -409,6 +415,7 @@ export async function restoreChatBundle(
       syncGlobal,
       pinRecent,
       extensionPath,
+      pythonCommand,
       log: (line) => logChatRestoreDebug(line),
     });
     emitChatImportProgress({ conversationId, phase: "A", step: "python-disk-import-done", ok: diskOutcome.ok });

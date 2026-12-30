@@ -83,6 +83,7 @@ export interface RunPythonDiskImportOptions {
   syncGlobal?: boolean;
   pinRecent?: boolean;
   extensionPath?: string;
+  pythonCommand?: string;
   log?: (message: string) => void;
 }
 
@@ -135,6 +136,7 @@ export async function runPythonDiskImport(
 
   const { exitCode, stdout, stderr } = await spawnPython3Capture({
     args,
+    command: options.pythonCommand,
     cwd: options.workspaceFolder,
     env: transportChatSubprocessEnv(),
     log: (line) => log(`chat_io: ${line}`),

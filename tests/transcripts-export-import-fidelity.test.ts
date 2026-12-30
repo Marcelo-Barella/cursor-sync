@@ -33,15 +33,17 @@ import {
   transcriptGistFileName,
   withRetryMock,
 } from "./transcripts-export-import-fidelity-fixtures.js";
+import { useTempHomeEnv } from "./temp-home-env.js";
 
 describe("transcript export and import fidelity", () => {
   let tmpRoot: string;
+  let restoreHomeEnv: () => void;
   let extensionContext: { globalStorageUri: { fsPath: string } };
 
   beforeEach(async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-transcript-fidelity-"));
     mockedHomeDir.current = tmpRoot;
-    process.env.HOME = tmpRoot;
+    restoreHomeEnv = useTempHomeEnv(tmpRoot);
     createGistMock.mockReset();
     getGistMock.mockReset();
     requireTokenMock.mockReset();
@@ -67,6 +69,7 @@ describe("transcript export and import fidelity", () => {
   });
 
   afterEach(async () => {
+    restoreHomeEnv();
     await fs.rm(tmpRoot, { recursive: true, force: true });
     vi.resetModules();
   });
