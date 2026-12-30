@@ -5,7 +5,6 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { resolveExtensionSyncRoots, resolveUserHomeDir } from "./sync-roots.js";
-import { pathsAreEqual } from "./fs-path-compare.js";
 
 export function stateDbPathForWorkspaceStorageId(workspaceStorageId: string): string {
   const { cursorUser } = resolveExtensionSyncRoots();
@@ -54,24 +53,6 @@ export function folderPathFromWorkspaceUri(uri: string): string {
     return decodeURIComponent(parsed.pathname);
   }
   return uri;
-}
-
-async function workspaceFoldersMatch(
-  left: string,
-  right: string
-): Promise<boolean> {
-  const leftResolved = path.resolve(left);
-  const rightResolved = path.resolve(right);
-  if (pathsAreEqual(leftResolved, rightResolved)) {
-    return true;
-  }
-  try {
-    const leftReal = await fs.realpath(leftResolved);
-    const rightReal = await fs.realpath(rightResolved);
-    return pathsAreEqual(leftReal, rightReal);
-  } catch {
-    return false;
-  }
 }
 
 function expandUserFolder(folder: string): string {
@@ -138,13 +119,32 @@ export async function scanWorkspaceStorageForFolder(
 ): Promise<string | undefined> {
   const { cursorUser } = resolveExtensionSyncRoots();
   const wsRoot = path.join(cursorUser, "workspaceStorage");
-  return scanWorkspaceStorageForId(wsRoot, path.resolve(folderFsPath));
+  const match = await scanWorkspaceStorageForMatch(wsRoot, path.resolve(folderFsPath));
+  return match?.workspaceStorageId;
 }
 
-async function scanWorkspaceStorageForId(
+interface WorkspaceStorageMatch {
+  workspaceStorageId: string;
+  folderFsPath: string;
+}
+
+async function directoryIdentity(folderFsPath: string): Promise<string | undefined> {
+  try {
+    const stat = await fs.stat(folderFsPath, { bigint: true });
+    return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Prefers the exact path, then the same directory under another spelling (case, Unicode
+ * form or symlink). Returns Cursor's own spelling because the chats key is its md5.
+ */
+async function scanWorkspaceStorageForMatch(
   wsRoot: string,
   folderFsPath: string
-): Promise<string | undefined> {
+): Promise<WorkspaceStorageMatch | undefined> {
   let entries: string[];
   try {
     entries = await fs.readdir(wsRoot);
@@ -152,6 +152,8 @@ async function scanWorkspaceStorageForId(
     return undefined;
   }
 
+  const targetIdentity = await directoryIdentity(folderFsPath);
+  let sameDirectory: WorkspaceStorageMatch | undefined;
   for (const ent of entries) {
     const wj = path.join(wsRoot, ent, "workspace.json");
     try {
@@ -166,11 +168,21 @@ async function scanWorkspaceStorageForId(
     if (folder === undefined) {
       continue;
     }
-    if (await workspaceFoldersMatch(folder, folderFsPath)) {
-      return ent;
+    const candidate: WorkspaceStorageMatch = {
+      workspaceStorageId: ent,
+      folderFsPath: path.resolve(folder),
+    };
+    if (candidate.folderFsPath === folderFsPath) {
+      return candidate;
+    }
+    if (sameDirectory || !targetIdentity) {
+      continue;
+    }
+    if ((await directoryIdentity(candidate.folderFsPath)) === targetIdentity) {
+      sameDirectory = candidate;
     }
   }
-  return undefined;
+  return sameDirectory;
 }
 
 function buildWorkspaceIdentifier(
@@ -219,14 +231,16 @@ export async function resolveWorkspaceContext(
   }
 
   folderFsPath = path.resolve(folderFsPath);
-  const chatsKey = md5FolderKey(folderFsPath);
 
   if (!workspaceStorageId) {
     const { cursorUser } = resolveExtensionSyncRoots();
     const wsRoot = path.join(cursorUser, "workspaceStorage");
-    workspaceStorageId = await scanWorkspaceStorageForId(wsRoot, folderFsPath);
+    const match = await scanWorkspaceStorageForMatch(wsRoot, folderFsPath);
+    workspaceStorageId = match?.workspaceStorageId;
+    folderFsPath = match?.folderFsPath ?? folderFsPath;
   }
 
+  const chatsKey = md5FolderKey(folderFsPath);
   const wsId = workspaceStorageId ?? chatsKey;
   return {
     workspaceStorageId: wsId,
