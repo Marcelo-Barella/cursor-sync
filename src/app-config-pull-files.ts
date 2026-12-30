@@ -18,6 +18,8 @@ import {
   inodeOfHandle,
   inodeOfParentDirHandle,
   openFileNoFollow,
+  openFileForInPlaceRestoreWrite,
+  openFileForRestoreCreate,
   ensureVerifiedIntermediateParents,
   openVerifiedDirChain,
   PathVerificationError,
@@ -195,14 +197,8 @@ async function restoreBackedUpFileNoFollow(
 
     const destHandle =
       destStat && destStat.isFile()
-        ? await openFileNoFollow(
-            entry.absolutePath,
-            fsConstants.O_WRONLY | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW
-          )
-        : await fs.open(
-            entry.absolutePath,
-            fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW
-          );
+        ? await openFileForInPlaceRestoreWrite(entry.absolutePath)
+        : await openFileForRestoreCreate(entry.absolutePath);
     try {
       await destHandle.writeFile(data);
     } finally {

@@ -28,10 +28,8 @@ Reference: branch `cursor/windows-platform-parity-47b5` on Windows VM (Node 20, 
 
 ## Windows test evidence (this VM)
 
-- **Vitest:** `873 passed`, `2 failed` — log: `test-windows-final.txt` (also `/opt/cursor/artifacts/test-windows-final.txt`).
-- **Failures (known):**
-  1. `tests/app-config-push-pull-safety.test.ts` — pull journal replay rollback does not restore file (investigate inode/TOCTOU on NTFS).
-  2. `tests/app-config-pull-write-stress.test.ts` — concurrent adversarial layout (80 runs); occasional escape artifact on Windows.
+- **Vitest:** `875 passed` / `875` total on Windows (after pull-journal restore fix for `O_TRUNC` open flags).
+- **Prior failures (fixed on this branch):** pull journal replay used `O_WRONLY|O_TRUNC|O_NOFOLLOW`, which Node rejects with `EINVAL` on existing Windows files; restore now uses `O_CREAT|O_WRONLY|O_TRUNC` on win32 after symlink checks.
 - **VSIX:** `cursor-sync-0.9.0-staging.14-windows.vsix` under `/opt/cursor/artifacts/`.
 - **Sideload:** Auth sub-agent verified warm + cold `vscode://` login and logout on VS Code 1.151.1 with loopback mock API.
 

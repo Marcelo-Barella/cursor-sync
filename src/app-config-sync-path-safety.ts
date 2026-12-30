@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import * as path from "node:path";
+import { isWin32Platform } from "./os-runtime.js";
 import type { SyncRoots } from "./paths.js";
 import { syncKeyToAbsolutePath } from "./paths.js";
 import {
@@ -56,6 +57,12 @@ export function isRealpathInsideRoot(
 ): boolean {
   const child = path.resolve(childReal);
   const root = path.resolve(rootReal);
+  if (isWin32Platform()) {
+    const childNorm = child.toLowerCase();
+    const rootNorm = root.toLowerCase();
+    const rootPrefix = rootNorm.endsWith(path.sep) ? rootNorm : `${rootNorm}${path.sep}`;
+    return childNorm === rootNorm || childNorm.startsWith(rootPrefix);
+  }
   return child === root || child.startsWith(root + path.sep);
 }
 
