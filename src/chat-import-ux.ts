@@ -35,6 +35,11 @@ function bundleTitleOrId(bundle: ChatBundle): string {
   return title || bundle.conversationId;
 }
 
+function resultTitleOrId(result: LoadChatResult): string {
+  const title = result.title?.trim();
+  return title || result.conversationId;
+}
+
 function verifyFailureNames(result: LoadChatResult): string[] {
   return (result.verifyChecks ?? [])
     .filter((c) => c.status === "FAIL")
@@ -59,13 +64,13 @@ export function formatChatImportVerifyDegradedMessage(result: LoadChatResult): s
     failed.length > 0 ? failed.join(", ") : "post-restore checks";
   if (restoredParts.length === 0) {
     return (
-      `Chat "${result.conversationId}" import completed with verify warnings: ${checks}. ` +
+      `Chat "${resultTitleOrId(result)}" import completed with verify warnings: ${checks}. ` +
       "Open the Cursor Sync output channel for details."
     );
   }
   const restored = restoredParts.join(", ");
   return (
-    `Chat "${result.conversationId}" restored (${restored}) with verify warnings: ${checks}. ` +
+    `Chat "${resultTitleOrId(result)}" restored (${restored}) with verify warnings: ${checks}. ` +
     "Open the Cursor Sync output channel for details. If the chat is missing from the sidebar, try Reload Window."
   );
 }
@@ -252,7 +257,7 @@ export function buildChatImportResultMessage(
   result: LoadChatResult,
   restoreOptions: RestoreChatBundleOptions
 ): string {
-  const parts: string[] = [`Chat "${result.conversationId}" loaded.`];
+  const parts: string[] = [`Imported 1/1 chat: "${resultTitleOrId(result)}".`];
   if (result.transcriptsWritten > 0) {
     parts.push(
       `${result.transcriptsWritten} transcript file${result.transcriptsWritten === 1 ? "" : "s"}`
@@ -373,7 +378,10 @@ export async function presentBatchChatImportOutcome(
     return;
   }
 
-  let summary = `Imported ${successCount}/${totalAttempted} ${chatWord}.`;
+  let summary =
+    successCount === 1
+      ? `Imported 1/${totalAttempted} ${chatWord}: "${resultTitleOrId(batch.successes[0]!)}".`
+      : `Imported ${successCount}/${totalAttempted} ${chatWord}.`;
   if (partialFail) {
     summary += ` ${batch.failures.length} failed: ${formatFailedImportLabels(batch.failures)}.`;
   }

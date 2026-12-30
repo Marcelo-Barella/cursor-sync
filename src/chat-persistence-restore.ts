@@ -614,6 +614,7 @@ export async function restoreChatBundle(
 
   const result: LoadChatResult = {
     conversationId,
+    title: workingBundle.title,
     transcriptsWritten,
     storeWritten,
     storeWorkspaceKey,

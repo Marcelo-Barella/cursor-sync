@@ -163,6 +163,7 @@ describe("chat-import-ux", () => {
       mockExtensionContext,
       {
         conversationId: "c1",
+        title: "Fix login redirect",
         transcriptsWritten: 1,
         storeWritten: true,
         sidebarMerged: true,
@@ -173,8 +174,9 @@ describe("chat-import-ux", () => {
     );
     expect(executeCommandMock).not.toHaveBeenCalledWith("workbench.action.reloadWindow");
     expect(showInformationMessageMock).toHaveBeenCalledWith(
-      expect.stringContaining('Chat "c1" loaded.')
+      expect.stringMatching(/^Imported 1\/1 chat: "Fix login redirect"\./)
     );
+    expect(showInformationMessageMock).not.toHaveBeenCalledWith(expect.stringContaining("c1"));
   });
 
   it("presentChatImportOutcome does not offer Reload Window for chat bundle import", async () => {
@@ -212,7 +214,7 @@ describe("chat-import-ux", () => {
       },
       { activate: true }
     );
-    expect(msg).toContain('Chat "c1" loaded.');
+    expect(msg).toContain('Imported 1/1 chat: "c1".');
     expect(msg).toContain("verify");
     expect(msg).toContain("activation requested");
   });
@@ -318,7 +320,7 @@ describe("chat-import-ux", () => {
       2
     );
     expect(showWarningMessageMock).toHaveBeenCalledWith(
-      "Imported 1/2 chats. 1 failed: Broken."
+      'Imported 1/2 chats: "a". 1 failed: Broken.'
     );
   });
 
@@ -348,7 +350,7 @@ describe("chat-import-ux", () => {
     expect(showWarningMessageMock).not.toHaveBeenCalledWith(
       expect.stringContaining("restored")
     );
-    expect(showInformationMessageMock).toHaveBeenCalledWith("Imported 1/1 chat.");
+    expect(showInformationMessageMock).toHaveBeenCalledWith('Imported 1/1 chat: "conv-a".');
   });
 
   it("presentBatchChatImportOutcome warns when disk restored but verify failed", async () => {
@@ -379,5 +381,46 @@ describe("chat-import-ux", () => {
       expect.stringMatching(/restored \(store.db\) with verify warnings.*Imported 1\/1 chat/)
     );
     expect(showErrorMessageMock).not.toHaveBeenCalled();
+  });
+
+  it("import toasts name the chat by title instead of its id", async () => {
+    const { presentBatchChatImportOutcome } = await import("../src/chat-import-ux.js");
+    const titled = {
+      conversationId: "43aae2fb-71fc-4e9c-9add-3e995caaaa80",
+      title: "Store-backed chat",
+      transcriptsWritten: 0,
+      storeWritten: true,
+      sidebarMerged: true,
+      warnings: [] as string[],
+    };
+    await presentBatchChatImportOutcome(
+      mockExtensionContext,
+      { successes: [titled], failures: [] },
+      { activate: false },
+      "gist-chat-import",
+      1
+    );
+    expect(showInformationMessageMock).toHaveBeenCalledWith(
+      'Imported 1/1 chat: "Store-backed chat".'
+    );
+    await presentBatchChatImportOutcome(
+      mockExtensionContext,
+      {
+        successes: [
+          {
+            ...titled,
+            verifyDegraded: true,
+            verifyChecks: [{ name: "global.composerHeaders", status: "FAIL", detail: "missing" }],
+          },
+        ],
+        failures: [],
+      },
+      { activate: false },
+      "gist-chat-import",
+      1
+    );
+    const warning = String(showWarningMessageMock.mock.calls.at(-1)?.[0]);
+    expect(warning).toContain('Chat "Store-backed chat" restored');
+    expect(warning).not.toContain(titled.conversationId);
   });
 });
