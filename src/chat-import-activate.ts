@@ -1,7 +1,6 @@
-import { spawnPython3Capture, transportChatSubprocessEnv } from "./os-runtime.js";
+import { spawnPython3Capture, transportChatSubprocessEnv, nodePlatform, systemTmpDir, resolveEffectiveUserHome } from "./os-runtime.js";
 import { USER_LABEL_DOT_CURSOR, USER_LABEL_DOT_CURSOR_CHATS, USER_LABEL_DOT_CURSOR_PROJECTS, USER_LABEL_HOME_TILDE_PREFIX } from "./paths.js";
 import * as fs from "node:fs/promises";
-import { systemTmpDir } from "./os-runtime.js";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { ChatBundle } from "./chat-persistence.js";
@@ -128,8 +127,8 @@ export function defaultActivationPaths(context?: vscode.ExtensionContext): Activ
   return activationPaths(context);
 }
 
-function resolveUserHomeFromSyncRoots(context?: vscode.ExtensionContext): string {
-  return path.dirname(resolveExtensionSyncRoots(context).dotCursor);
+function resolveUserHomeFromSyncRoots(_context?: vscode.ExtensionContext): string {
+  return resolveEffectiveUserHome(nodePlatform());
 }
 
 export function utcNowIso(): string {

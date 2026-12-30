@@ -21,7 +21,7 @@ Reference: branch `cursor/windows-platform-parity-47b5` on Windows VM (Node 20, 
 | Scheduled sync | Interval + jitter | Same | Same | `tests/scheduler.test.ts` |
 | File watching | Import activation `pending.json` only | Same | Same | No settings tree watcher on any OS |
 | Line endings | Byte-preserving sync | CRLF unchanged on wire | No normalizer (by design) | Cross-OS gist may preserve CRLF |
-| Install transport-chat skill | **Linux-only** command guard | N/A (no-op) | Unchanged | `install-skill-transport-chat.ts` |
+| Install transport-chat skill | Linux + macOS install | **Linux-only** guard | **win32 + darwin + linux**; `transport_chat.py` detects `Cursor.exe` via `tasklist` | `install-skill-transport-chat.ts`, `tests/install-skill-transport-chat.test.ts`, `tests/windows-chat-platform.test.ts` |
 | `cursor://` auth handler | N/A on Linux dev | Not tested | Unit tests only | Cursor IDE not installed on CI VM |
 | Chat compare (diff UI) | **Not implemented** | **Not implemented** | **Not implemented** | Fidelity badges only |
 | Marketplace / Open VSX publish | Out of scope | — | — | VSIX packaged only |

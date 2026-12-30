@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## v0.9.0-staging.15
+
+### Fixed
+
+- macOS: chat databases can be read when Cursor is closed. Apple's SQLite refused to open them read-only, which broke chat export, import verification, and store hydration.
+- macOS: chat database writes work with the system Python (`/usr/bin/python3`).
+- Chat reads and writes wait for and retry a locked `state.vscdb` instead of failing at once.
+- A failed sidebar merge no longer copies a backup over a `state.vscdb` that Cursor has open, which could corrupt it.
+- Chat export includes messages that are still only in the `store.db` write-ahead log.
+- Importing over an existing chat removes its old write-ahead log, which could bring the previous chat back.
+- Chat import finds the Cursor workspace when the folder path differs by letter case, Unicode form, or symlink.
+- The transport-chat skill can be installed on macOS, and `transport_chat.py` starts again on every platform and detects a running `Cursor.app`.
+- Windows: pull journal replay accepts sync roots and backup paths that differ only by drive or folder letter casing.
+- Windows: app-config pull rollback restores user files with verified temp-and-rename writes and cleans up escaped bytes when post-rename checks fail.
+- Windows: live `state.vscdb` shadow copies retry when SQLite reports `EBUSY`, `EPERM`, or `EACCES` while another process holds the database open.
+- Windows: Cursor Sync sign-in keeps the OAuth handoff across cold editor restarts, rejects spurious callbacks without discarding paste-code state, and prevents reuse of a consumed state nonce.
+- Windows: chat workspace labels and pickers shorten home paths case-insensitively under `USERPROFILE`.
+- Windows: the transport-chat skill can be installed on Windows, and `transport_chat.py` detects a running `Cursor.exe`.
+- Windows: bundled chat Python scripts probe `py`, `python3`, and `python`, and use extended-length paths for deep directories.
+
 ## v0.9.0-staging.14
 
 ### Fixed
@@ -123,7 +143,6 @@ Release line combining Cursor Sync account sign-in, encrypted cloud storage, E2E
 
 ### Added
 - Settings tab **Account** section: shows signed-in email when available, **Log out** / **Log in** actions, and command `cursorSync.app.logout` (modal confirm; clears app session, R2 credential cache, and login metadata without touching Gist sync state).
->>>>>>> origin/cursor/sidebar-logout-settings-adca
 
 ## v0.9.0-staging.11
 

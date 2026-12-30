@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -7,6 +7,7 @@ const showErrorMessageMock = vi.fn();
 const showInformationMessageMock = vi.fn();
 
 const testEnv = { home: "" };
+const originalHome = process.env.HOME;
 
 vi.mock("vscode", () => ({
   window: {
@@ -40,6 +41,7 @@ describe("chat-export-ux", () => {
     vi.clearAllMocks();
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "chat-export-ux-"));
     testEnv.home = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
     chatsRoot = path.join(tmpRoot, ".cursor", "chats");
     await fs.mkdir(chatsRoot, { recursive: true });
     vi.resetModules();
@@ -101,6 +103,7 @@ describe("listConversationsForWorkspace labels", () => {
     vi.clearAllMocks();
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "chat-export-ux-"));
     testEnv.home = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
     chatsRoot = path.join(tmpRoot, ".cursor", "chats");
     await fs.mkdir(chatsRoot, { recursive: true });
     vi.resetModules();
@@ -197,9 +200,20 @@ describe("pickChatsForExport workspace labels", () => {
     vi.clearAllMocks();
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "chat-export-ux-"));
     testEnv.home = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
+    process.env.HOME = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
     chatsRoot = path.join(tmpRoot, ".cursor", "chats");
     await fs.mkdir(chatsRoot, { recursive: true });
     vi.resetModules();
+  });
+
+  afterEach(() => {
+    if (originalHome === undefined) {
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = originalHome;
+    }
   });
 
   it("shows resolved tilde path in workspace QuickPick label", async () => {

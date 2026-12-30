@@ -2,9 +2,13 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import * as path from "node:path";
-import { isWin32Platform } from "./os-runtime.js";
 import type { SyncRoots } from "./paths.js";
 import { syncKeyToAbsolutePath } from "./paths.js";
+import {
+  isPathInsideRoot,
+  pathsAreEqual,
+  relativePathInsideRoot,
+} from "./fs-path-compare.js";
 import {
   baselineHasKeysUnderPrefix,
   syncKeyRootPrefix,
@@ -24,12 +28,8 @@ export interface ResolvedSyncRoots {
 export async function resolveSyncRootsRealpaths(
   roots: SyncRoots
 ): Promise<ResolvedSyncRoots> {
-  const cursorUserReal = await fs.realpath(roots.cursorUser).catch(() =>
-    path.resolve(roots.cursorUser)
-  );
-  const dotCursorReal = await fs.realpath(roots.dotCursor).catch(() =>
-    path.resolve(roots.dotCursor)
-  );
+  const cursorUserReal = await realpathNearestExisting(roots.cursorUser);
+  const dotCursorReal = await realpathNearestExisting(roots.dotCursor);
   return {
     cursorUser: roots.cursorUser,
     dotCursor: roots.dotCursor,
@@ -55,15 +55,29 @@ export function isRealpathInsideRoot(
   childReal: string,
   rootReal: string
 ): boolean {
-  const child = path.resolve(childReal);
-  const root = path.resolve(rootReal);
-  if (isWin32Platform()) {
-    const childNorm = child.toLowerCase();
-    const rootNorm = root.toLowerCase();
-    const rootPrefix = rootNorm.endsWith(path.sep) ? rootNorm : `${rootNorm}${path.sep}`;
-    return childNorm === rootNorm || childNorm.startsWith(rootPrefix);
+  return isPathInsideRoot(childReal, rootReal);
+}
+
+export async function realpathNearestExisting(targetPath: string): Promise<string> {
+  const resolved = path.resolve(targetPath);
+  const missing: string[] = [];
+  let current = resolved;
+  for (;;) {
+    try {
+      const real = await fs.realpath(current);
+      return missing.length === 0 ? real : path.join(real, ...missing.reverse());
+    } catch (err) {
+      if (!isEnoent(err)) {
+        return resolved;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return resolved;
+      }
+      missing.push(path.basename(current));
+      current = parent;
+    }
   }
-  return child === root || child.startsWith(root + path.sep);
 }
 
 export async function ensureSyncRootDirectory(rootPath: string): Promise<void> {
@@ -155,11 +169,11 @@ export async function symlinkedAncestorRelativePath(
 ): Promise<string | undefined> {
   const normalized = path.resolve(absolutePath);
   const root = path.resolve(rootPath);
-  if (normalized === root || !normalized.startsWith(root + path.sep)) {
+  const rel = relativePathInsideRoot(root, normalized);
+  if (rel === undefined || rel === "") {
     return undefined;
   }
   let current = root;
-  const rel = path.relative(root, normalized);
   const parts = rel.split(path.sep).filter(Boolean);
   for (let i = 0; i < parts.length - 1; i++) {
     const part = parts[i]!;
@@ -183,15 +197,15 @@ export async function pathHasUnsafeComponentBelowRoot(
 ): Promise<boolean> {
   const normalized = path.resolve(absolutePath);
   const root = path.resolve(rootPath);
-  if (normalized === root) {
+  if (pathsAreEqual(normalized, root)) {
     return false;
   }
-  if (!normalized.startsWith(root + path.sep)) {
+  const rel = relativePathInsideRoot(root, normalized);
+  if (rel === undefined) {
     return true;
   }
 
   let current = root;
-  const rel = path.relative(root, normalized);
   const parts = rel.split(path.sep).filter(Boolean);
   for (const part of parts) {
     current = path.join(current, part);
@@ -212,7 +226,7 @@ export async function pathHasUnsafeComponentBelowRoot(
   }
 
   try {
-    const fileReal = await fs.realpath(normalized).catch(() => normalized);
+    const fileReal = await realpathNearestExisting(normalized);
     if (!isRealpathInsideRoot(fileReal, rootReal)) {
       return true;
     }
@@ -263,10 +277,10 @@ export async function mkdirParentsForSafePull(
 ): Promise<void> {
   const target = path.resolve(targetFilePath);
   const root = path.resolve(rootPath);
-  if (!target.startsWith(root + path.sep)) {
+  const rel = relativePathInsideRoot(root, target);
+  if (rel === undefined || rel === "") {
     throw new Error("Target outside sync root");
   }
-  const rel = path.relative(root, target);
   const parts = rel.split(path.sep).filter(Boolean);
   if (parts.length <= 1) {
     return;
@@ -353,7 +367,7 @@ async function classifyAbsentUnderResolvedRoot(
 ): Promise<"proven_absent" | "skipped_unknown"> {
   const logicalRoot = path.resolve(rootInfo.rootPath);
   const target = path.resolve(absolutePath);
-  if (target !== logicalRoot && !target.startsWith(logicalRoot + path.sep)) {
+  if (!isPathInsideRoot(target, logicalRoot)) {
     return "skipped_unknown";
   }
 
@@ -381,7 +395,7 @@ async function classifyAbsentUnderResolvedRoot(
     return "skipped_unknown";
   }
 
-  const rel = path.relative(logicalRoot, target);
+  const rel = relativePathInsideRoot(logicalRoot, target);
   if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`)) {
     return "skipped_unknown";
   }
@@ -454,8 +468,8 @@ export async function removeEmptyParentDirsWithinRoot(
 ): Promise<void> {
   const root = path.resolve(rootPath);
   let dir = path.dirname(path.resolve(filePath));
-  while (dir.length >= root.length && (dir === root || dir.startsWith(root + path.sep))) {
-    if (dir === root) {
+  while (isPathInsideRoot(dir, root)) {
+    if (pathsAreEqual(dir, root)) {
       break;
     }
     try {
@@ -560,8 +574,8 @@ async function resolvePathWithinSyncRoot(
 ): Promise<string> {
   const normalized = path.resolve(absolutePath);
   const rootResolved = path.resolve(rootPath);
-  const relative = path.relative(rootResolved, normalized);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+  const relative = relativePathInsideRoot(rootResolved, normalized);
+  if (relative === undefined) {
     throw new Error(`Refusing path outside sync root: ${absolutePath}`);
   }
   if (relative === "") {
@@ -572,11 +586,7 @@ async function resolvePathWithinSyncRoot(
   for (const segment of segments) {
     const next = path.join(currentReal, segment);
     currentReal = await fs.realpath(next).catch(async () => {
-      const parentReal = await fs.realpath(path.dirname(next)).catch(() => path.dirname(next));
-      if (!isRealpathInsideRoot(parentReal, rootReal)) {
-        throw new Error(`Refusing path outside sync root: ${absolutePath}`);
-      }
-      const joined = path.join(parentReal, path.basename(next));
+      const joined = await realpathNearestExisting(next);
       if (!isRealpathInsideRoot(joined, rootReal)) {
         throw new Error(`Refusing path outside sync root: ${absolutePath}`);
       }
@@ -617,7 +627,7 @@ export async function isHeldExternalSymlink(
     const resolvedTarget = path.isAbsolute(linkTarget)
       ? linkTarget
       : path.resolve(path.dirname(absolutePath), linkTarget);
-    const targetReal = await fs.realpath(resolvedTarget).catch(() => path.resolve(resolvedTarget));
+    const targetReal = await realpathNearestExisting(resolvedTarget);
     const rootInfo = syncRootRealForKey(syncKey, resolved);
     if (!rootInfo) {
       return false;

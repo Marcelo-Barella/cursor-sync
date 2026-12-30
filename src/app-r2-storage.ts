@@ -58,7 +58,16 @@ export function buildScopedObjectKey(prefix: string, syncKey: string): string {
   const normalizedPrefix = normalizePrefix(prefix);
   const trimmedSyncKey = syncKey.replace(/^\/+/, "");
   const segments = trimmedSyncKey.split("/");
-  if (segments.some((segment) => segment === ".." || segment === "." || segment.length === 0)) {
+  if (
+    segments.some(
+      (segment) =>
+        segment === ".." ||
+        segment === "." ||
+        segment.length === 0 ||
+        segment.includes("\\") ||
+        segment.includes("\0")
+    )
+  ) {
     throw new Error(`Invalid sync key "${syncKey}"`);
   }
   const objectKey = `${normalizedPrefix}${trimmedSyncKey}`;

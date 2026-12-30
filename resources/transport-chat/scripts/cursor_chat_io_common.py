@@ -238,6 +238,11 @@ def activation_result_path() -> Path:
     return activation_dir() / "result.json"
 
 
+ACTIVATION_DIR = activation_dir()
+ACTIVATION_PENDING_PATH = activation_pending_path()
+ACTIVATION_RESULT_PATH = activation_result_path()
+
+
 def __getattr__(name: str) -> Any:
     if name == "ACTIVATION_DIR":
         return activation_dir()
@@ -291,6 +296,91 @@ def folder_path_from_workspace_uri(uri: str) -> str:
     return uri
 
 
+def absolute_folder_path(folder: str) -> str:
+    """Match the extension's path.resolve: absolute, symlinks kept (chats key is md5 of this)."""
+    return os.path.abspath(os.path.expanduser(folder))
+
+
+def is_same_directory(left: str, right: str) -> bool:
+    try:
+        return os.path.isdir(left) and os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def sqlite_wal_has_content(db_path: Path) -> bool:
+    try:
+        return os.stat(f"{db_path}-wal").st_size > 0
+    except OSError:
+        return False
+
+
+def open_sqlite_readonly(db_path: Path) -> sqlite3.Connection:
+    """Apple's SQLite cannot open a WAL database read-only without -wal/-shm files."""
+    uri = Path(os.path.abspath(db_path)).as_uri()
+    conn = sqlite3.connect(f"{uri}?mode=ro", uri=True, timeout=20)
+    try:
+        conn.execute("PRAGMA schema_version;").fetchone()
+        return conn
+    except sqlite3.OperationalError as exc:
+        conn.close()
+        if "unable to open database file" not in str(exc) or sqlite_wal_has_content(db_path):
+            raise
+    return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+
+
+def read_store_db_bytes(store_path: Path) -> bytes:
+    """Read store.db including commits that are still only in its WAL."""
+    if not sqlite_wal_has_content(store_path):
+        return store_path.read_bytes()
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir) / "store.db"
+        source = open_sqlite_readonly(store_path)
+        target = sqlite3.connect(tmp_path)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+        return tmp_path.read_bytes()
+
+
+def write_store_db_bytes(store_path: Path, content: bytes) -> None:
+    """Replace store.db; a leftover WAL would be replayed over the new file."""
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = store_path.with_name(f"{store_path.name}.tmp")
+    tmp_path.write_bytes(content)
+    tmp_path.replace(store_path)
+    for suffix in ("-wal", "-shm"):
+        Path(f"{store_path}{suffix}").unlink(missing_ok=True)
+
+
+def adopt_folder_spelling_from_workspace_storage(
+    workspace_storage_id: str, folder_fs_path: str
+) -> str:
+    wj = (
+        cursor_config_root()
+        / "workspaceStorage"
+        / workspace_storage_id
+        / "workspace.json"
+    )
+    if not wj.is_file():
+        return folder_fs_path
+    try:
+        wdata = json.loads(wj.read_text(encoding="utf-8"))
+        folder = wdata.get("folder")
+        if not isinstance(folder, str):
+            return folder_fs_path
+        cursor_folder = absolute_folder_path(folder_path_from_workspace_uri(folder))
+        if cursor_folder == folder_fs_path:
+            return folder_fs_path
+        if is_same_directory(cursor_folder, folder_fs_path):
+            return cursor_folder
+    except (OSError, json.JSONDecodeError):
+        pass
+    return folder_fs_path
+
+
 def resolve_workspace_context(
     state_db: Path | None = None, workspace_folder: str | None = None
 ) -> WorkspaceContext | None:
@@ -298,7 +388,7 @@ def resolve_workspace_context(
     workspace_storage_id: str | None = None
 
     if workspace_folder:
-        folder_fs_path = resolve_folder_path(workspace_folder)
+        folder_fs_path = absolute_folder_path(workspace_folder)
 
     if state_db is not None:
         parts = state_db.parts
@@ -320,11 +410,15 @@ def resolve_workspace_context(
     if not folder_fs_path:
         return None
 
-    folder_fs_path = resolve_folder_path(folder_fs_path)
-    chats_key = md5_folder_key(folder_fs_path)
+    folder_fs_path = absolute_folder_path(folder_fs_path)
 
-    if workspace_storage_id is None:
+    if workspace_storage_id is not None:
+        folder_fs_path = adopt_folder_spelling_from_workspace_storage(
+            workspace_storage_id, folder_fs_path
+        )
+    else:
         ws_root = cursor_config_root() / "workspaceStorage"
+        same_directory: tuple[str, str] | None = None
         if ws_root.is_dir():
             for ent in ws_root.iterdir():
                 wj = ent / "workspace.json"
@@ -335,13 +429,20 @@ def resolve_workspace_context(
                     folder = wdata.get("folder")
                     if not isinstance(folder, str):
                         continue
-                    candidate = folder_path_from_workspace_uri(folder)
-                    if os.path.normcase(candidate) == os.path.normcase(folder_fs_path):
+                    candidate = absolute_folder_path(folder_path_from_workspace_uri(folder))
+                    if candidate == folder_fs_path or os.path.normcase(candidate) == os.path.normcase(
+                        folder_fs_path
+                    ):
                         workspace_storage_id = ent.name
                         break
+                    if same_directory is None and is_same_directory(candidate, folder_fs_path):
+                        same_directory = (ent.name, candidate)
                 except (OSError, json.JSONDecodeError):
                     continue
+        if workspace_storage_id is None and same_directory is not None:
+            workspace_storage_id, folder_fs_path = same_directory
 
+    chats_key = md5_folder_key(folder_fs_path)
     ws_id = workspace_storage_id or chats_key
     sep = 47
     external = Path(folder_fs_path).as_uri()
@@ -720,7 +821,10 @@ def read_composer_header_entry(db_path: Path, conversation_id: str) -> dict[str,
 def count_store_db_blobs(store_path: Path) -> int | None:
     if not store_path.is_file():
         return None
-    conn = sqlite3.connect(f"{store_path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        conn = open_sqlite_readonly(store_path)
+    except sqlite3.Error:
+        return None
     try:
         tables = {
             r[0]
@@ -744,10 +848,10 @@ def decode_store_db_index(store_bytes: bytes) -> dict[str, Any]:
         return out
 
     try:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            tmp_db = Path(tmp_dir).resolve() / "store.db"
-            tmp_db.write_bytes(store_bytes)
-            conn = sqlite3.connect(f"{tmp_db.as_uri()}?mode=ro", uri=True)
+        with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+            tmp.write(store_bytes)
+            tmp.flush()
+            conn = open_sqlite_readonly(Path(tmp.name))
             try:
                 tables = {
                     r[0]

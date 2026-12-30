@@ -13,5 +13,6 @@ export default defineConfig({
     setupFiles: ["tests/vitest.setup.ts"],
     dangerouslyIgnoreUnhandledErrors: false,
     testTimeout: process.platform === "win32" ? 30_000 : 5_000,
+    maxWorkers: process.platform === "darwin" ? 1 : undefined,
   },
 });

@@ -75,14 +75,15 @@ describe("paths", () => {
     });
 
     it("resolves macOS paths", async () => {
-      const { resolveSyncRoots, resolveEffectiveUserHome } = await import("../src/paths.js");
-      const home = resolveEffectiveUserHome("darwin");
+      const { resolveSyncRoots } = await import("../src/paths.js");
+      process.env["HOME"] = "/Users/mac-test";
+      delete process.env["CURSOR_DOT_DIR"];
 
       const roots = resolveSyncRoots("darwin");
       expect(roots.cursorUser).toBe(
-        path.join(home, "Library", "Application Support", "Cursor", "User")
+        path.join("/Users/mac-test", "Library", "Application Support", "Cursor", "User")
       );
-      expect(roots.dotCursor).toBe(path.join(home, ".cursor"));
+      expect(roots.dotCursor).toBe(path.join("/Users/mac-test", ".cursor"));
     });
 
     it("resolves Linux paths with default XDG", async () => {
@@ -120,6 +121,46 @@ describe("paths", () => {
       delete process.env["CURSOR_DOT_DIR"];
     });
 
+    it("honors HOME and CURSOR_DOT_DIR on macOS", async () => {
+      const { resolveSyncRoots, resolveEffectiveUserHome } = await import("../src/paths.js");
+      process.env["HOME"] = "/tmp/mac-iso-home";
+      process.env["CURSOR_DOT_DIR"] = "/tmp/mac-alt-dot";
+      expect(resolveEffectiveUserHome("darwin")).toBe("/tmp/mac-iso-home");
+      const roots = resolveSyncRoots("darwin");
+      expect(roots.cursorUser).toBe(
+        path.join("/tmp/mac-iso-home", "Library", "Application Support", "Cursor", "User")
+      );
+      expect(roots.dotCursor).toBe("/tmp/mac-alt-dot");
+    });
+
+    it("derives macOS cursorUser from Application Support globalStorageUri", async () => {
+      const { deriveCursorUserDirFromGlobalStorage, resolveSyncRoots } = await import(
+        "../src/paths.js"
+      );
+      process.env["HOME"] = "/Users/mac-test";
+      delete process.env["CURSOR_DOT_DIR"];
+      const userDir = path.join(
+        "/Users/mac-test",
+        "Library",
+        "Application Support",
+        "Cursor",
+        "User"
+      );
+      const globalStorage = path.join(
+        userDir,
+        "globalStorage",
+        "MarceloBarella.cursor-sync"
+      );
+      expect(
+        deriveCursorUserDirFromGlobalStorage({ fsPath: globalStorage } as never)
+      ).toBe(userDir);
+      const roots = resolveSyncRoots("darwin", {
+        globalStorageUri: { fsPath: globalStorage },
+      } as never);
+      expect(roots.cursorUser).toBe(userDir);
+      expect(roots.dotCursor).toBe(path.join("/Users/mac-test", ".cursor"));
+    });
+
     it("uses process.env.HOME for dotCursor when set (QA isolation)", async () => {
       const { resolveSyncRoots, resolveEffectiveUserHome } = await import("../src/paths.js");
       process.env["HOME"] = "/tmp/iso-home";
@@ -140,6 +181,72 @@ describe("paths", () => {
       expect(roots.cursorUser).toBe(
         path.join("/custom/config", "Cursor", "User")
       );
+    });
+  });
+
+  describe("macOS Nightly and case-insensitive paths", () => {
+    it("adds Cursor Nightly sibling state.vscdb and workspaceStorage roots", async () => {
+      const {
+        globalStateVscdbPathsFromRoots,
+        workspaceStorageRootsFromCursorUser,
+      } = await import("../src/paths.js");
+      const cursorUser = path.join(
+        "/Users/mac-test",
+        "Library",
+        "Application Support",
+        "Cursor",
+        "User"
+      );
+      const nightlyUser = path.join(
+        "/Users/mac-test",
+        "Library",
+        "Application Support",
+        "Cursor Nightly",
+        "User"
+      );
+      expect(
+        globalStateVscdbPathsFromRoots({
+          cursorUser,
+          dotCursor: "/Users/mac-test/.cursor",
+        })
+      ).toEqual([
+        path.join(cursorUser, "globalStorage", "state.vscdb"),
+        path.join(nightlyUser, "globalStorage", "state.vscdb"),
+      ]);
+      expect(workspaceStorageRootsFromCursorUser(cursorUser)).toEqual([
+        path.join(cursorUser, "workspaceStorage"),
+        path.join(nightlyUser, "workspaceStorage"),
+      ]);
+    });
+
+    it("does not invent a Nightly sibling when already on Cursor Nightly", async () => {
+      const { globalStateVscdbPathsFromRoots } = await import("../src/paths.js");
+      const nightlyUser = path.join(
+        "/Users/mac-test",
+        "Library",
+        "Application Support",
+        "Cursor Nightly",
+        "User"
+      );
+      expect(
+        globalStateVscdbPathsFromRoots({
+          cursorUser: nightlyUser,
+          dotCursor: "/Users/mac-test/.cursor",
+        })
+      ).toEqual([path.join(nightlyUser, "globalStorage", "state.vscdb")]);
+    });
+
+    it("treats APFS paths as equal regardless of case on darwin", async () => {
+      const { isPathInsideRoot, pathsAreEqual, relativePathInsideRoot } =
+        await import("../src/fs-path-compare.js");
+      const root = "/Users/mac-test/Library/Application Support/Cursor/User";
+      const child = "/Users/mac-test/Library/Application Support/Cursor/user/Settings.json";
+      expect(pathsAreEqual(root, root.toLowerCase(), "darwin")).toBe(true);
+      expect(pathsAreEqual(root, root.toLowerCase(), "linux")).toBe(false);
+      expect(isPathInsideRoot(child, root, "darwin")).toBe(true);
+      expect(isPathInsideRoot(child, root, "linux")).toBe(false);
+      expect(relativePathInsideRoot(root, child, "darwin")).toBe("Settings.json");
+      expect(relativePathInsideRoot(root, child, "linux")).toBeUndefined();
     });
   });
 

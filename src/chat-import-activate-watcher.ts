@@ -1,7 +1,9 @@
 import * as fs from "node:fs/promises";
+import * as fsSync from "node:fs";
+import * as path from "node:path";
 import * as vscode from "vscode";
 import { getLogger } from "./diagnostics.js";
-import { isSameFsPath } from "./os-runtime.js";
+import { pathsAreEqual } from "./fs-path-compare.js";
 import {
   archiveFailedPending,
   defaultActivationPaths,
@@ -26,15 +28,25 @@ let workspaceFoldersDisposable: vscode.Disposable | undefined;
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 let processing = false;
 
+function comparableWorkspacePath(folderPath: string): string {
+  const resolved = path.resolve(folderPath);
+  try {
+    return fsSync.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 export function activationWorkspaceMatches(
   workspaceFolder: string,
   folders: readonly vscode.WorkspaceFolder[] | undefined
 ): boolean {
+  const target = comparableWorkspacePath(workspaceFolder);
   if (!folders?.length) {
     return false;
   }
   for (const wf of folders) {
-    if (isSameFsPath(wf.uri.fsPath, workspaceFolder)) {
+    if (pathsAreEqual(comparableWorkspacePath(wf.uri.fsPath), target)) {
       return true;
     }
   }

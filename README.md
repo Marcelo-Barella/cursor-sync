@@ -98,8 +98,9 @@ The following are always excluded from sync:
 | `Cursor Sync: Reset Extension State` | Clear token, sync state, and reset extension settings to defaults |
 | `Cursor Sync: Export Settings to Private Gist` | Export selected files to a new **private** Gist; requires token; anyone with the URL can open the gist |
 | `Cursor Sync: Import Settings from Private Gist` | Import settings from a Gist by URL or ID using the GitHub API (configure a token for private gists) |
+| `Cursor Sync: Install Skill - Transport Chat` | Copy bundled transport-chat scripts to `~/.cursor/skills/transport-chat` on Linux or macOS for `/transport-chat` and CLI agent workflows |
 
-> Transport-chat Python scripts are bundled inside the extension (`resources/transport-chat/scripts/`) starting in v0.7.0. The previous `Cursor Sync: Install Skill - Transport Chat` command was removed; no separate install step is required.
+> Transport-chat Python scripts ship inside the extension (`resources/transport-chat/scripts/`). Sidebar chat import/export uses those bundles directly. Run **Install Skill - Transport Chat** only when agents or shell scripts expect the skill under `~/.cursor/skills/transport-chat`.
 
 ## Sidebar
 

@@ -436,8 +436,7 @@ def import_bundle(
                 print(f"[dry-run] would write store {target} ({len(raw)} bytes)")
                 store_written = True
             else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(raw)
+                write_store_db_bytes(target, raw)
                 print(f"Wrote store {target}")
                 store_written = True
     elif not store_written:

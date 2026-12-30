@@ -157,6 +157,31 @@ describe.runIf(process.platform === "win32")("Windows chat platform behavior", (
     ]);
   });
 
+  it("transport_chat cursor_running matches tasklist output", async () => {
+    const scriptDirEsc = SCRIPTS_DIR.replace(/\\/g, "\\\\");
+    const { exitCode, stdout, stderr } = await spawnPython3Capture({
+      args: [
+        "-c",
+        [
+          "import sys, unittest.mock as mock",
+          `sys.path.insert(0, r"${scriptDirEsc}")`,
+          "import transport_chat",
+          "fake_hit = mock.Mock(returncode=0, stdout=b'Cursor.exe    123 Console')",
+          "fake_miss = mock.Mock(returncode=0, stdout=b'notepad.exe    1 Console')",
+          "with mock.patch('subprocess.run', return_value=fake_hit):",
+          "  assert transport_chat.cursor_running()",
+          "with mock.patch('subprocess.run', return_value=fake_miss):",
+          "  assert not transport_chat.cursor_running()",
+          "print('ok')",
+        ].join("\n"),
+      ],
+      env: transportChatSubprocessEnv(),
+    });
+    expect(stderr).toBe("");
+    expect(exitCode).toBe(0);
+    expect(stdout.trim()).toBe("ok");
+  });
+
   it("copies a live database another process is writing", async () => {
     const live = path.join(root, "state.vscdb");
     const holder = await holdDatabaseOpen(live);

@@ -59,7 +59,9 @@ export async function resolveLiveStateDbPath(
   return resolveWorkspaceStateDbPath(id, context);
 }
 
-const LOCKED_COPY_RETRY_DELAYS_MS = [100, 250, 500, 1000];
+const LOCKED_COPY_RETRY_DELAYS_MS = isWin32Platform()
+  ? [100, 250, 500, 1000, 1500, 2000, 2500]
+  : [100, 250, 500, 1000];
 
 /**
  * SQLite locks a byte range at the 1 GiB offset while writing. On Windows that lock is mandatory,
@@ -115,7 +117,12 @@ export async function copyStateDbTriple(
     await copyFileWhenUnlocked(shmSrc, outShm);
     shm = outShm;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      // no -shm sidecar
+    } else if (isWin32Platform() && isRetryableLockedCopyError(error)) {
+      // Writer may hold the shared-memory file; main + WAL copy is enough for shadow reads.
+    } else {
       throw error;
     }
   }

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
 import { readFileSync } from "node:fs";
@@ -251,5 +252,155 @@ describe("package logout command", () => {
       command: "cursorSync.app.logout",
       title: "Cursor Sync: Log out of Cursor Sync Storage",
     });
+  });
+});
+
+describe("darwin logout keychain", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubGlobal("fetch", fetchMock);
+    showWarningMessageMock.mockReset();
+    showInformationMessageMock.mockReset();
+    showErrorMessageMock.mockReset();
+    refreshSidebarMock.mockReset();
+    clearR2CredentialsCacheMock.mockReset();
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({ status: 404 });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("clears the session on darwin when SecretStorage delete succeeds", async () => {
+    const token = makeJwt({ email: "user@example.com", sub: "user-1" });
+    const ctx = makeContext({
+      [APP_SESSION_USER_EMAIL_KEY]: "user@example.com",
+    });
+    await ctx.secrets.store(APP_SESSION_SECRET, token);
+    showWarningMessageMock.mockResolvedValue("Log out");
+
+    const { getAppSession, executeLogoutAppSession } = await import("../src/app-auth.js");
+    await executeLogoutAppSession(ctx as never);
+
+    expect(await getAppSession(ctx as never)).toBeUndefined();
+    expect(ctx._secretsStore.has(APP_SESSION_SECRET)).toBe(false);
+    expect(showInformationMessageMock).toHaveBeenCalledWith(
+      "Logged out of Cursor Sync storage."
+    );
+  });
+
+  it("stays signed in when the macOS keychain rejects delete", async () => {
+    const token = makeJwt({ email: "user@example.com" });
+    const ctx = makeContext();
+    await ctx.secrets.store(APP_SESSION_SECRET, token);
+    ctx.secrets.delete = async () => {
+      throw new Error("keychain locked");
+    };
+
+    showWarningMessageMock.mockResolvedValue("Log out");
+    const { getAppSession, executeLogoutAppSession } = await import("../src/app-auth.js");
+    await executeLogoutAppSession(ctx as never);
+
+    expect(await getAppSession(ctx as never)).toBe(token);
+    expect(showErrorMessageMock).toHaveBeenCalled();
+  });
+
+  it("clears the local session when keychain delete times out and retries on activate", async () => {
+    vi.useFakeTimers();
+    const token = makeJwt({ email: "user@example.com" });
+    const ctx = makeContext();
+    await ctx.secrets.store(APP_SESSION_SECRET, token);
+    ctx.secrets.delete = () => new Promise(() => {});
+
+    const {
+      getAppSession,
+      clearAppSessionForLogout,
+      retryPendingSecretClearOnActivate,
+      PENDING_SECRET_CLEAR_KEY,
+    } = await import("../src/app-auth.js");
+
+    const pending = clearAppSessionForLogout(ctx as never);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await pending).toBe(true);
+
+    expect(await getAppSession(ctx as never)).toBeUndefined();
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBe(true);
+    expect(ctx._state["cursorSync.appSession.pendingSecretClearExpectedToken"]).toBe(
+      createHash("sha256").update(token, "utf8").digest("hex")
+    );
+    expect(showWarningMessageMock).toHaveBeenCalledWith(
+      "Cursor Sync cleared your session locally, but secure storage is still busy. It will retry clearing the saved login on the next start."
+    );
+
+    ctx.secrets.delete = async (key: string) => {
+      ctx._secretsStore.delete(key);
+    };
+    await retryPendingSecretClearOnActivate(ctx as never);
+    expect(ctx._secretsStore.has(APP_SESSION_SECRET)).toBe(false);
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBeUndefined();
+  });
+
+  it("allows sign-in after keychain logout timeout cleared pending flag", async () => {
+    const {
+      setAppSession,
+      getAppSession,
+      PENDING_SECRET_CLEAR_KEY,
+    } = await import("../src/app-auth.js");
+    const token = makeJwt({ email: "user@example.com" });
+    const ctx = makeContext();
+    await ctx.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
+    await ctx.secrets.store(APP_SESSION_SECRET, "stale-token");
+    await setAppSession(ctx as never, token);
+
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBeUndefined();
+    expect(await getAppSession(ctx as never)).toBe(token);
+  });
+
+  it("keeps stale SecretStorage hidden while pending and store fails", async () => {
+    const {
+      setAppSession,
+      getAppSession,
+      PENDING_SECRET_CLEAR_KEY,
+    } = await import("../src/app-auth.js");
+    const stale = makeJwt({ email: "stale@example.com" });
+    const fresh = makeJwt({ email: "fresh@example.com" });
+    const ctx = makeContext();
+    await ctx.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
+    await ctx.secrets.store(APP_SESSION_SECRET, stale);
+    ctx.secrets.store = async () => {
+      throw new Error("keychain busy");
+    };
+
+    await setAppSession(ctx as never, fresh);
+
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBe(true);
+    expect(await getAppSession(ctx as never)).toBe(fresh);
+  });
+
+  it("does not delete a new login when pending secret retry races re-auth", async () => {
+    const {
+      setAppSession,
+      getAppSession,
+      retryPendingSecretClearOnActivate,
+      PENDING_SECRET_CLEAR_KEY,
+      PENDING_SECRET_CLEAR_TOKEN_KEY,
+    } = await import("../src/app-auth.js");
+    const stale = makeJwt({ email: "stale@example.com" });
+    const fresh = makeJwt({ email: "fresh@example.com" });
+    const ctx = makeContext();
+    await ctx.secrets.store(APP_SESSION_SECRET, stale);
+    await ctx.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
+    await ctx.globalState.update(
+      PENDING_SECRET_CLEAR_TOKEN_KEY,
+      createHash("sha256").update(stale, "utf8").digest("hex")
+    );
+
+    await setAppSession(ctx as never, fresh);
+    await retryPendingSecretClearOnActivate(ctx as never);
+
+    expect(await getAppSession(ctx as never)).toBe(fresh);
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBeUndefined();
   });
 });

@@ -695,7 +695,7 @@ def build_bundle(conversation_id: str, state_db: Path | None) -> tuple[dict[str,
     store_info = find_store_db(conversation_id)
     if store_info:
         store_path, ws_key = store_info
-        raw = store_path.read_bytes()
+        raw = read_store_db_bytes(store_path)
         store_snapshot = {
             "content": base64.b64encode(raw).decode("ascii"),
             "encoding": "base64",
@@ -862,14 +862,9 @@ def resolve_golden_store_template_path() -> Path | None:
     return None
 
 
-def _sqlite_open_readonly(db_path: Path) -> sqlite3.Connection:
-    uri = db_path.resolve().as_uri()
-    return sqlite3.connect(f"{uri}?mode=ro", uri=True)
-
-
 def read_template_user_version(db_path: Path) -> int | None:
     try:
-        conn = _sqlite_open_readonly(db_path)
+        conn = open_sqlite_readonly(db_path)
         try:
             row = conn.execute("PRAGMA user_version;").fetchone()
             if row and row[0] is not None:
@@ -889,7 +884,7 @@ def assert_golden_template_layout(db_path: Path) -> None:
             f"{GOLDEN_STORE_TEMPLATE_VERSION}, got {ver!r}. "
             "Regenerate resources/golden-chat-store.template.db."
         )
-    conn = _sqlite_open_readonly(db_path)
+    conn = open_sqlite_readonly(db_path)
     try:
         blob_cols = {row[1] for row in conn.execute("PRAGMA table_info(blobs);").fetchall()}
         meta_cols = {row[1] for row in conn.execute("PRAGMA table_info(meta);").fetchall()}
@@ -1009,8 +1004,7 @@ def hydrate_golden_store_template(
 ) -> list[str]:
     warnings: list[str] = []
     assert_golden_template_layout(template_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(template_path.read_bytes())
+    write_store_db_bytes(output_path, template_path.read_bytes())
 
     message_blobs = build_cursor_message_blob_bytes(chat)
     if not message_blobs:

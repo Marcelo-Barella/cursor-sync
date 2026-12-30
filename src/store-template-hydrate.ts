@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { escapeSqlLiteral } from "./composer-merge.js";
+import { removeStoreDbSidecars } from "./chat-store-files.js";
 import type { ChatsManifestChat, ChatMessageEntry } from "./chats-manifest.js";
 import {
   decodeTranscriptArtifact,
@@ -153,7 +154,10 @@ export async function hydrateGoldenStoreTemplate(options: {
   const warnings: string[] = [];
   await assertTemplateLayout(options.templatePath);
   await fs.mkdir(path.dirname(options.outputPath), { recursive: true });
-  await fs.copyFile(options.templatePath, options.outputPath);
+  const tmpPath = `${options.outputPath}.hydrate.tmp`;
+  await fs.copyFile(options.templatePath, tmpPath);
+  await fs.rename(tmpPath, options.outputPath);
+  await removeStoreDbSidecars(options.outputPath);
 
   const messages: ChatMessageEntry[] =
     options.chat.content.length > 0

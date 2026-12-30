@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
   validatePullJournalForReplay,
@@ -26,8 +28,8 @@ vi.mock("../src/app-config-sync-path-safety.js", async (importOriginal) => {
     resolveSyncRootsRealpaths: async () => ({
       cursorUser: mockRoots.cursorUser,
       dotCursor: mockRoots.dotCursor,
-      cursorUserReal: mockRoots.cursorUser,
-      dotCursorReal: mockRoots.dotCursor,
+      cursorUserReal: await actual.realpathNearestExisting(mockRoots.cursorUser),
+      dotCursorReal: await actual.realpathNearestExisting(mockRoots.dotCursor),
     }),
   };
 });
@@ -127,4 +129,31 @@ describe("validatePullJournalForReplay", () => {
       expect(result.ok).toBe(true);
     }
   );
+
+  it("accepts journal backupDir when /var and /private/var aliases differ", async () => {
+    const storage = await fs.mkdtemp(path.join(os.tmpdir(), "storage-jval-alias-"));
+    const expected = expectedBackupDirForJournal(ctx(storage), "abcd1234567890ae");
+    await fs.mkdir(expected, { recursive: true });
+    const backupReal = await fs.realpath(expected);
+    const target = path.join(mockRoots.cursorUser, "settings.json");
+    const journal: PullJournal = {
+      id: "abcd1234567890ae",
+      startedAt: "now",
+      backupDir: backupReal,
+      phase: "writing",
+      entries: [
+        {
+          syncKey: "cursor-user/settings.json",
+          absolutePath: target,
+          backupPath: path.join(backupReal, "settings.json"),
+          createdByPull: true,
+          expectedChecksum: "x",
+          kind: "file",
+        },
+      ],
+    };
+    const result = await validatePullJournalForReplay(ctx(storage), journal);
+    expect(result.ok).toBe(true);
+    await fs.rm(storage, { recursive: true, force: true });
+  });
 });

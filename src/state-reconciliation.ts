@@ -18,6 +18,10 @@ import {
   runWalCheckpointFull,
 } from "./sync-engine-ops.js";
 import { validateWorkspaceKeysForImport } from "./chat-id-sync.js";
+import {
+  removeStoreDbSidecars,
+  storeDbOpenWalBlockedMessage,
+} from "./chat-store-files.js";
 
 const { resolveChatsRoot } = __chatPersistenceInternals;
 
@@ -270,10 +274,40 @@ export async function executeFinalizeStateReconciliation(
   }
 
   const backupPaths: string[] = [bundle.stateVscdbLive];
+  try {
+    await fs.access(`${bundle.stateVscdbLive}-wal`);
+    backupPaths.push(`${bundle.stateVscdbLive}-wal`);
+  } catch {
+    // no WAL at rest
+  }
   for (const s of bundle.storeReplacements) {
     backupPaths.push(s.livePath);
+    try {
+      await fs.access(`${s.livePath}-wal`);
+      backupPaths.push(`${s.livePath}-wal`);
+    } catch {
+      continue;
+    }
   }
-  const { entries: backupEntries } = await createBackup(context, backupPaths);
+  const { entries: backupEntries, failedPaths: backupFailedPaths } = await createBackup(
+    context,
+    backupPaths
+  );
+  const walBackupFailures = backupFailedPaths.filter((failedPath) => failedPath.endsWith("-wal"));
+  if (walBackupFailures.length > 0) {
+    await vscode.window.showErrorMessage(
+      "Finalize aborted: could not back up a database WAL. Close Cursor and retry."
+    );
+    return;
+  }
+
+  for (const pair of bundle.storeReplacements) {
+    const blocked = await storeDbOpenWalBlockedMessage(pair.livePath);
+    if (blocked) {
+      await vscode.window.showErrorMessage(blocked);
+      return;
+    }
+  }
 
   try {
     await removeIfExists(`${bundle.stateVscdbLive}-wal`);
@@ -283,6 +317,7 @@ export async function executeFinalizeStateReconciliation(
     for (const pair of bundle.storeReplacements) {
       await fs.mkdir(path.dirname(pair.livePath), { recursive: true });
       await replaceFileWithRetries(pair.shadowPath, pair.livePath);
+      await removeStoreDbSidecars(pair.livePath);
     }
   } catch (e) {
     await rollbackFromBackup(backupEntries);
