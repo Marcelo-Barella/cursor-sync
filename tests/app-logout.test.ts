@@ -253,3 +253,88 @@ describe("package logout command", () => {
     });
   });
 });
+
+describe("darwin logout keychain", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubGlobal("fetch", fetchMock);
+    showWarningMessageMock.mockReset();
+    showInformationMessageMock.mockReset();
+    showErrorMessageMock.mockReset();
+    refreshSidebarMock.mockReset();
+    clearR2CredentialsCacheMock.mockReset();
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({ status: 404 });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("clears the session on darwin when SecretStorage delete succeeds", async () => {
+    const token = makeJwt({ email: "user@example.com", sub: "user-1" });
+    const ctx = makeContext({
+      [APP_SESSION_USER_EMAIL_KEY]: "user@example.com",
+    });
+    await ctx.secrets.store(APP_SESSION_SECRET, token);
+    showWarningMessageMock.mockResolvedValue("Log out");
+
+    const { getAppSession, executeLogoutAppSession } = await import("../src/app-auth.js");
+    await executeLogoutAppSession(ctx as never);
+
+    expect(await getAppSession(ctx as never)).toBeUndefined();
+    expect(ctx._secretsStore.has(APP_SESSION_SECRET)).toBe(false);
+    expect(showInformationMessageMock).toHaveBeenCalledWith(
+      "Logged out of Cursor Sync storage."
+    );
+  });
+
+  it("stays signed in when the macOS keychain rejects delete", async () => {
+    const token = makeJwt({ email: "user@example.com" });
+    const ctx = makeContext();
+    await ctx.secrets.store(APP_SESSION_SECRET, token);
+    ctx.secrets.delete = async () => {
+      throw new Error("keychain locked");
+    };
+
+    showWarningMessageMock.mockResolvedValue("Log out");
+    const { getAppSession, executeLogoutAppSession } = await import("../src/app-auth.js");
+    await executeLogoutAppSession(ctx as never);
+
+    expect(await getAppSession(ctx as never)).toBe(token);
+    expect(showErrorMessageMock).toHaveBeenCalled();
+  });
+
+  it("clears the local session when keychain delete times out and retries on activate", async () => {
+    vi.useFakeTimers();
+    const token = makeJwt({ email: "user@example.com" });
+    const ctx = makeContext();
+    await ctx.secrets.store(APP_SESSION_SECRET, token);
+    ctx.secrets.delete = () => new Promise(() => {});
+
+    const {
+      getAppSession,
+      clearAppSessionForLogout,
+      retryPendingSecretClearOnActivate,
+      PENDING_SECRET_CLEAR_KEY,
+    } = await import("../src/app-auth.js");
+
+    const pending = clearAppSessionForLogout(ctx as never);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await pending).toBe(true);
+
+    expect(await getAppSession(ctx as never)).toBeUndefined();
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBe(true);
+    expect(showWarningMessageMock).toHaveBeenCalledWith(
+      "Cursor Sync cleared your session locally, but secure storage is still busy. It will retry clearing the saved login on the next start."
+    );
+
+    ctx.secrets.delete = async (key: string) => {
+      ctx._secretsStore.delete(key);
+    };
+    await retryPendingSecretClearOnActivate(ctx as never);
+    expect(ctx._secretsStore.has(APP_SESSION_SECRET)).toBe(false);
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBeUndefined();
+  });
+});

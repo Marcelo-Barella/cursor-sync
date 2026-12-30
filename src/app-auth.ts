@@ -202,8 +202,9 @@ export function isAllowedOAuthRedirectScheme(scheme: string): boolean {
 }
 
 export function normalizeAuthCallbackPath(path: string): string {
-  const trimmed = path.replace(/\/+$/, "");
-  return trimmed.length === 0 ? "/auth" : trimmed;
+  const withLeadingSlash = path.startsWith("/") ? path : `/${path}`;
+  const trimmed = withLeadingSlash.replace(/\/+$/, "");
+  return trimmed.length === 0 || trimmed === "/" ? "/auth" : trimmed;
 }
 
 export function isAuthCallbackUri(uri: vscode.Uri, extensionId: string): boolean {
@@ -216,12 +217,24 @@ export function isAuthCallbackUri(uri: vscode.Uri, extensionId: string): boolean
   );
 }
 
+function unwrapQuotedUriString(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed;
+}
+
 export function parseAuthCallbackUriFromString(
   value: string,
   extensionId: string
 ): vscode.Uri | undefined {
   try {
-    const uri = vscode.Uri.parse(value);
+    const uri = vscode.Uri.parse(unwrapQuotedUriString(value));
     if (!isAllowedOAuthRedirectScheme(uri.scheme)) {
       return undefined;
     }
@@ -249,7 +262,8 @@ export function findAuthCallbackUriInArgv(
     if (!arg) {
       continue;
     }
-    if (arg === "--open-url" && i + 1 < argv.length) {
+    const token = unwrapQuotedUriString(arg);
+    if (token === "--open-url" && i + 1 < argv.length) {
       const next = argv[i + 1];
       if (next) {
         const uri = parseAuthCallbackUriFromString(next, extensionId);
@@ -258,16 +272,16 @@ export function findAuthCallbackUriInArgv(
         }
       }
     }
-    if (arg.startsWith("--open-url=")) {
+    if (token.startsWith("--open-url=")) {
       const uri = parseAuthCallbackUriFromString(
-        arg.slice("--open-url=".length),
+        token.slice("--open-url=".length),
         extensionId
       );
       if (uri) {
         return uri;
       }
     }
-    const uri = parseAuthCallbackUriFromString(arg, extensionId);
+    const uri = parseAuthCallbackUriFromString(token, extensionId);
     if (uri) {
       return uri;
     }
@@ -276,7 +290,8 @@ export function findAuthCallbackUriInArgv(
 }
 
 export function formatAuthCallbackUri(uriScheme: string, extensionId: string): string {
-  return `${uriScheme}://${extensionId}/auth`;
+  const scheme = uriScheme.trim().toLowerCase();
+  return `${scheme}://${extensionId}/auth`;
 }
 
 export function formatOAuthRedirectUri(uri: vscode.Uri, extensionId: string): string {
@@ -304,11 +319,14 @@ export function formatOAuthRedirectUri(uri: vscode.Uri, extensionId: string): st
 export async function buildAuthRedirectUri(
   context: vscode.ExtensionContext
 ): Promise<string> {
-  const callbackUri = vscode.Uri.parse(
-    formatAuthCallbackUri(vscode.env.uriScheme, context.extension.id)
-  );
-  const externalUri = await vscode.env.asExternalUri(callbackUri);
-  return formatOAuthRedirectUri(externalUri, context.extension.id);
+  const callback = formatAuthCallbackUri(vscode.env.uriScheme, context.extension.id);
+  const callbackUri = vscode.Uri.parse(callback);
+  try {
+    const externalUri = await vscode.env.asExternalUri(callbackUri);
+    return formatOAuthRedirectUri(externalUri, context.extension.id);
+  } catch {
+    return callback;
+  }
 }
 
 export async function exchangeCodeForSessionToken(
@@ -358,6 +376,9 @@ export async function exchangeCodeForSessionToken(
 export async function getAppSession(
   context: vscode.ExtensionContext
 ): Promise<string | undefined> {
+  if (context.globalState?.get<boolean>(PENDING_SECRET_CLEAR_KEY)) {
+    return undefined;
+  }
   try {
     const secret = await withSecretStorageTimeout(
       context.secrets.get(APP_SESSION_SECRET)
@@ -563,6 +584,21 @@ async function completeLoginWithCode(
   }
 }
 
+function hydratePendingAuthHandoffFromContext(
+  context: vscode.ExtensionContext
+): void {
+  if (pendingAuthHandoff) {
+    return;
+  }
+  if (!context.globalState?.get) {
+    return;
+  }
+  const persisted = readPersistedAuthHandoff(context);
+  if (persisted) {
+    pendingAuthHandoff = persisted;
+  }
+}
+
 function handleAuthCallbackUri(
   context: vscode.ExtensionContext,
   uri: vscode.Uri
@@ -576,6 +612,7 @@ function handleAuthCallbackUri(
     );
     return;
   }
+  hydratePendingAuthHandoffFromContext(context);
   const stateResult = verifyAndConsumeAuthHandoff(extractAuthStateFromUri(uri));
   if (!stateResult.ok) {
     vscode.window.showErrorMessage(stateResult.message);
