@@ -30,7 +30,7 @@ import {
   showSyncFailureWithDebug,
 } from "./sync-debug.js";
 import type { ConflictEntry, Manifest } from "./types.js";
-import { registerPendingConflicts } from "./conflicts.js";
+import { keptLocalStatus, registerPendingConflicts } from "./conflicts.js";
 import {
   clearConflictWarningIfResolved,
   shouldRecordConflictWarning,
@@ -167,29 +167,28 @@ export async function determineSyncAction(
   let remoteHasChanges = false;
   const conflictKeys: string[] = [];
   const conflictEntries: ConflictEntry[] = [];
+  const heldKeptLocalEntries: ConflictEntry[] = [];
 
   for (const key of allKeys) {
     const baseLocal = syncState.localChecksums[key];
     const baseRemote = syncState.remoteChecksums[key];
     const currentLocal = localChecksums[key];
     const currentRemote = remoteChecksums[key];
-    const keptLocalRemote = syncState.keptLocalRemoteChecksums?.[key];
+    const kept = keptLocalStatus(syncState, key, currentLocal, currentRemote);
 
-    if (
-      keptLocalRemote !== undefined &&
-      keptLocalRemote === currentRemote &&
-      currentLocal !== currentRemote
-    ) {
-      if (currentLocal === baseLocal) {
-        continue;
-      }
-      conflictKeys.push(key);
-      conflictEntries.push({
+    if (kept !== "none") {
+      const entry: ConflictEntry = {
         relativeSyncKey: key,
         localChecksum: currentLocal ?? "",
         remoteChecksum: currentRemote ?? "",
         baseChecksum: baseLocal ?? "",
-      });
+      };
+      if (kept === "held") {
+        heldKeptLocalEntries.push(entry);
+        continue;
+      }
+      conflictKeys.push(key);
+      conflictEntries.push(entry);
       continue;
     }
 
@@ -212,6 +211,11 @@ export async function determineSyncAction(
         baseChecksum: baseLocal ?? "",
       });
     }
+  }
+
+  if (localHasChanges && heldKeptLocalEntries.length > 0) {
+    conflictKeys.push(...heldKeptLocalEntries.map((entry) => entry.relativeSyncKey));
+    conflictEntries.push(...heldKeptLocalEntries);
   }
 
   if (conflictKeys.length > 0) {

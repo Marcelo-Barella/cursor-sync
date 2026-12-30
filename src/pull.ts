@@ -605,7 +605,7 @@ async function doPull(
   };
   logKeptLocal(logger, keptLocalKeys);
   await saveSyncState(context, newState);
-  clearConflicts();
+  clearConflicts(new Set(Object.keys(newState.keptLocalRemoteChecksums ?? {})));
 
   await addSyncHistoryEntry(context, {
     timestamp: new Date().toISOString(),

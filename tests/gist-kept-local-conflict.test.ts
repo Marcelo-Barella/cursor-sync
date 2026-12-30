@@ -349,6 +349,44 @@ describe("Gist pull: kept-local files survive mixed and picker-less pulls", () =
     expect(disk.get(KEYBINDINGS_PATH)?.toString()).toBe(KEYS_NEWER);
   });
 
+  it("Sync Now reports a kept-local file as a conflict instead of pushing it with another local edit", async () => {
+    seed({ baselineSettings: LOCAL_B, remoteSettings: REMOTE_A });
+    pickOnly([KEYBINDINGS_KEY]);
+    expect(await manualPull()).toEqual({ status: "success" });
+    disk.set(KEYBINDINGS_PATH, Buffer.from('[{"key":"local edit"}]'));
+
+    expect(await syncDecision()).toEqual({ action: "conflict", keys: [SETTINGS_KEY] });
+    const { getPendingConflicts } = await import("../src/conflicts.js");
+    expect(getPendingConflicts().map((c) => c.relativeSyncKey)).toEqual([SETTINGS_KEY]);
+  });
+
+  it("a pull keeps the pending conflict for a file that stays kept local", async () => {
+    await keepSettingsWhileTakingKeybindings();
+    disk.set(SETTINGS_PATH, Buffer.from('{"machine":"B","edited":true}'));
+    expect(await syncDecision()).toEqual({ action: "conflict", keys: [SETTINGS_KEY] });
+
+    pickOnly([KEYBINDINGS_KEY]);
+    expect(await manualPull()).toEqual({ status: "success" });
+
+    expect(stateRef.value?.keptLocalRemoteChecksums).toEqual({ [SETTINGS_KEY]: sum(REMOTE_A) });
+    const { getPendingConflicts } = await import("../src/conflicts.js");
+    expect(getPendingConflicts().map((c) => c.relativeSyncKey)).toEqual([SETTINGS_KEY]);
+  });
+
+  it("a pull blocked by another conflict keeps the pending kept-local conflict", async () => {
+    await keepSettingsWhileTakingKeybindings();
+    disk.set(SETTINGS_PATH, Buffer.from('{"machine":"B","edited":true}'));
+    expect(await syncDecision()).toEqual({ action: "conflict", keys: [SETTINGS_KEY] });
+
+    disk.set(KEYBINDINGS_PATH, Buffer.from('[{"key":"local edit"}]'));
+    expect(await manualPull()).toEqual({ status: "failure" });
+
+    const { getPendingConflicts } = await import("../src/conflicts.js");
+    expect(getPendingConflicts().map((c) => c.relativeSyncKey).sort()).toEqual(
+      [KEYBINDINGS_KEY, SETTINGS_KEY].sort()
+    );
+  });
+
   it("Keep Local from Resolve Conflicts is honored when detectConflicts sees no conflict", async () => {
     await keepSettingsWhileTakingKeybindings();
     const edited = '{"machine":"B","edited":true}';

@@ -31,10 +31,29 @@ export async function registerPendingConflicts(entries: ConflictEntry[]): Promis
   );
 }
 
-export function clearConflicts(): void {
-  pendingConflicts = [];
+export function clearConflicts(retainKeys: ReadonlySet<string> = new Set()): void {
+  pendingConflicts = pendingConflicts.filter((c) => retainKeys.has(c.relativeSyncKey));
   pendingResolutions = [];
-  vscode.commands.executeCommand("setContext", "cursorSync.hasConflicts", false);
+  vscode.commands.executeCommand(
+    "setContext",
+    "cursorSync.hasConflicts",
+    pendingConflicts.length > 0
+  );
+}
+
+export type KeptLocalStatus = "none" | "held" | "edited";
+
+export function keptLocalStatus(
+  syncState: SyncState,
+  key: string,
+  currentLocal: string | undefined,
+  currentRemote: string | undefined
+): KeptLocalStatus {
+  const keptRemote = syncState.keptLocalRemoteChecksums?.[key];
+  if (keptRemote === undefined || keptRemote !== currentRemote || currentLocal === currentRemote) {
+    return "none";
+  }
+  return currentLocal === syncState.localChecksums[key] ? "held" : "edited";
 }
 
 export async function detectConflicts(
@@ -88,7 +107,15 @@ export async function detectConflicts(
   }
 
   if (conflicts.length > 0) {
-    pendingConflicts = conflicts;
+    const detectedKeys = new Set(conflicts.map((c) => c.relativeSyncKey));
+    pendingConflicts = [
+      ...conflicts,
+      ...pendingConflicts.filter(
+        (c) =>
+          !detectedKeys.has(c.relativeSyncKey) &&
+          syncState.keptLocalRemoteChecksums?.[c.relativeSyncKey] !== undefined
+      ),
+    ];
     await vscode.commands.executeCommand(
       "setContext",
       "cursorSync.hasConflicts",
