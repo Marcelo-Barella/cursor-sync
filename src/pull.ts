@@ -55,6 +55,67 @@ export function executePullSucceeded(result: ExecutePullResult): boolean {
   return result.status === "success";
 }
 
+function remoteChangedKeys(
+  keys: string[],
+  remoteChecksums: Record<string, string>,
+  syncState: SyncState | undefined
+): string[] {
+  return keys.filter((key) => remoteChecksums[key] !== syncState?.remoteChecksums[key]);
+}
+
+function logKeptLocal(logger: vscode.OutputChannel, keptLocalKeys: string[]): void {
+  if (keptLocalKeys.length === 0) {
+    return;
+  }
+  logger.appendLine(
+    `[${new Date().toISOString()}] Pull kept local: ${keptLocalKeys.join(", ")}; sync leaves these alone and reports a conflict if they are edited before the next pull`
+  );
+}
+
+async function saveKeptLocalOnly(
+  context: vscode.ExtensionContext,
+  syncState: SyncState | undefined,
+  remoteChecksums: Record<string, string>,
+  keptLocalKeys: string[],
+  logger: vscode.OutputChannel
+): Promise<void> {
+  if (!syncState || keptLocalKeys.length === 0) {
+    return;
+  }
+  await saveSyncState(context, {
+    ...syncState,
+    keptLocalRemoteChecksums: nextKeptLocalRemoteChecksums(
+      syncState.keptLocalRemoteChecksums,
+      remoteChecksums,
+      keptLocalKeys,
+      []
+    ),
+  });
+  logKeptLocal(logger, keptLocalKeys);
+}
+
+export function nextKeptLocalRemoteChecksums(
+  previous: Record<string, string> | undefined,
+  remoteChecksums: Record<string, string>,
+  keptLocalKeys: string[],
+  settledKeys: string[]
+): Record<string, string> | undefined {
+  const settled = new Set(settledKeys);
+  const next: Record<string, string> = {};
+  for (const [key, checksum] of Object.entries(previous ?? {})) {
+    if (!settled.has(key) && remoteChecksums[key] === checksum) {
+      next[key] = checksum;
+    }
+  }
+  for (const key of keptLocalKeys) {
+    const checksum = remoteChecksums[key];
+    if (checksum !== undefined) {
+      next[key] = checksum;
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 export async function executePull(
   context: vscode.ExtensionContext,
   options?: PullOptions
@@ -355,11 +416,13 @@ async function doPull(
 
   const roots = resolveSyncRoots(nodePlatform(), context);
   const filesToWrite: Array<{ absolutePath: string; syncKey: string; content: Buffer }> = [];
+  const keepLocalResolvedKeys: string[] = [];
 
   for (const [syncKey, manifestEntry] of Object.entries(manifest.files)) {
     if (conflicts.length > 0) {
       const resolution = getResolutionForKey(syncKey);
       if (resolution === "keepLocal") {
+        keepLocalResolvedKeys.push(syncKey);
         continue;
       }
     }
@@ -397,6 +460,7 @@ async function doPull(
 
   const config = vscode.workspace.getConfiguration("cursorSync");
   const safeMode = config.get<boolean>("safeMode") ?? true;
+  const keptLocalKeys: string[] = [];
 
   if (trigger === "manual" && safeMode && filesToWrite.length > 0) {
     const items = filesToWrite.map((f) => ({
@@ -411,17 +475,36 @@ async function doPull(
 
     if (!selected) {
       logger.appendLine(`[${new Date().toISOString()}] Pull cancelled by user`);
+      await saveKeptLocalOnly(
+        context,
+        syncState,
+        remoteChecksums,
+        remoteChangedKeys(
+          filesToWrite.map((f) => f.syncKey),
+          remoteChecksums,
+          syncState
+        ),
+        logger
+      );
       sendEvent(context, "sync_failed", { direction: "pull", reason: "cancelled", trigger });
       return false;
     }
 
     const selectedKeys = new Set(selected.map((s) => s.label));
+    keptLocalKeys.push(
+      ...remoteChangedKeys(
+        filesToWrite.filter((f) => !selectedKeys.has(f.syncKey)).map((f) => f.syncKey),
+        remoteChecksums,
+        syncState
+      )
+    );
     const filtered = filesToWrite.filter((f) => selectedKeys.has(f.syncKey));
     filesToWrite.length = 0;
     filesToWrite.push(...filtered);
   }
 
   if (filesToWrite.length === 0) {
+    await saveKeptLocalOnly(context, syncState, remoteChecksums, keptLocalKeys, logger);
     if (trigger === "manual") {
       vscode.window.showInformationMessage(formatPullEmptyToast("github-gist"));
     }
@@ -496,7 +579,14 @@ async function doPull(
     gistId: syncState?.gistId || gistId,
     localChecksums: { ...(syncState?.localChecksums || {}), ...newLocalChecksums },
     remoteChecksums: remoteChecksums,
+    keptLocalRemoteChecksums: nextKeptLocalRemoteChecksums(
+      syncState?.keptLocalRemoteChecksums,
+      remoteChecksums,
+      keptLocalKeys,
+      [...filesToWrite.map((f) => f.syncKey), ...keepLocalResolvedKeys]
+    ),
   };
+  logKeptLocal(logger, keptLocalKeys);
   await saveSyncState(context, newState);
   clearConflicts();
 

@@ -22,6 +22,15 @@ export function getPendingResolutions(): ResolvedConflict[] {
   return pendingResolutions;
 }
 
+export async function registerPendingConflicts(entries: ConflictEntry[]): Promise<void> {
+  pendingConflicts = entries;
+  await vscode.commands.executeCommand(
+    "setContext",
+    "cursorSync.hasConflicts",
+    entries.length > 0
+  );
+}
+
 export function clearConflicts(): void {
   pendingConflicts = [];
   pendingResolutions = [];

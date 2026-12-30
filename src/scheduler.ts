@@ -25,7 +25,12 @@ import {
   buildSyncDebugFailure,
   showSyncFailureWithDebug,
 } from "./sync-debug.js";
-import type { Manifest } from "./types.js";
+import type { ConflictEntry, Manifest } from "./types.js";
+import { registerPendingConflicts } from "./conflicts.js";
+import {
+  clearConflictWarningIfResolved,
+  shouldRecordConflictWarning,
+} from "./app-storage-conflict-dedupe.js";
 
 const MIN_INTERVAL_MINUTES = 5;
 const MAX_JITTER_MS = 60_000;
@@ -155,12 +160,32 @@ export async function determineSyncAction(
   let localHasChanges = false;
   let remoteHasChanges = false;
   const conflictKeys: string[] = [];
+  const conflictEntries: ConflictEntry[] = [];
 
   for (const key of allKeys) {
     const baseLocal = syncState.localChecksums[key];
     const baseRemote = syncState.remoteChecksums[key];
     const currentLocal = localChecksums[key];
     const currentRemote = remoteChecksums[key];
+    const keptLocalRemote = syncState.keptLocalRemoteChecksums?.[key];
+
+    if (
+      keptLocalRemote !== undefined &&
+      keptLocalRemote === currentRemote &&
+      currentLocal !== currentRemote
+    ) {
+      if (currentLocal === baseLocal) {
+        continue;
+      }
+      conflictKeys.push(key);
+      conflictEntries.push({
+        relativeSyncKey: key,
+        localChecksum: currentLocal ?? "",
+        remoteChecksum: currentRemote ?? "",
+        baseChecksum: baseLocal ?? "",
+      });
+      continue;
+    }
 
     const localChanged = currentLocal !== baseLocal;
     const remoteChanged = currentRemote !== baseRemote;
@@ -174,10 +199,17 @@ export async function determineSyncAction(
 
     if (localChanged && remoteChanged && currentLocal !== currentRemote) {
       conflictKeys.push(key);
+      conflictEntries.push({
+        relativeSyncKey: key,
+        localChecksum: currentLocal ?? "",
+        remoteChecksum: currentRemote ?? "",
+        baseChecksum: baseLocal ?? "",
+      });
     }
   }
 
   if (conflictKeys.length > 0) {
+    await registerPendingConflicts(conflictEntries);
     return { action: "conflict", keys: conflictKeys };
   }
 
@@ -248,6 +280,9 @@ export async function scheduledTick(
       : await scheduledSyncActionResolver.determineSyncAction(context, {
           allowAuthPrompt: false,
         });
+    if (result.action !== "conflict" && result.action !== "error" && result.action !== "blocked") {
+      clearConflictWarningIfResolved();
+    }
 
     switch (result.action) {
       case "none":
@@ -346,7 +381,7 @@ export async function scheduledTick(
             scheduled: true,
             trigger: "scheduled",
           });
-        } else {
+        } else if (shouldRecordConflictWarning(result.keys)) {
           void showSyncFailureWithDebug(
             context,
             buildSyncDebugFailure("scheduler", "scheduled", conflictMessage, {
