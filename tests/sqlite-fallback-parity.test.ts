@@ -477,6 +477,113 @@ describe.skipIf(!canCompareModes)("transport-chat disk import verified under bot
     90_000
   );
 
+  it.each(STORAGE_CLASSES)(
+    "activation input built from disk is identical with and without sqlite3 (%s existing rows)",
+    async (storage) => {
+      const layout = await makeLayout(storage, keepStateValues());
+      const fullBundle = await loadJson<ChatBundle>(partialStateBundlePath);
+      const sidebar = { ...(fullBundle.sidebarSnapshot as Record<string, unknown>) };
+      delete sidebar.composerData;
+      const headerOnlyBundle = { ...fullBundle, sidebarSnapshot: sidebar } as ChatBundle;
+      const headerOnlyPath = path.join(layout.root, "header-only-bundle.json");
+      await fs.writeFile(headerOnlyPath, JSON.stringify(headerOnlyBundle), "utf8");
+      const imported = spawnSync(
+        "python3",
+        [
+          cliScript,
+          "import",
+          headerOnlyPath,
+          "--workspace-folder",
+          layout.workspaceFolder,
+          "--state-db",
+          layout.workspaceDb,
+        ],
+        {
+          encoding: "utf-8",
+          env: {
+            PATH: noCliBinDir,
+            HOME: layout.home,
+            USERPROFILE: layout.home,
+            CURSOR_USER_DIR: layout.userDir,
+          },
+        }
+      );
+      expect(imported.status).toBe(0);
+      runPython(
+        [
+          "import sqlite3, sys",
+          "conn = sqlite3.connect(sys.argv[1])",
+          "conn.execute('PRAGMA journal_mode=WAL')",
+          "conn.execute('INSERT INTO cursorDiskKV VALUES (?, ?)', ('agentKv:blob:0a0b', bytes([0x0a, 0x04, 0xff, 0xfe, 0x00, 0x01])))",
+          "conn.commit()",
+          "conn.close()",
+        ].join("\n"),
+        [layout.globalDb]
+      );
+
+      const { enrichBundleWithLiveDiskKv } = await import("../src/chat-disk-kv-export.js");
+      const { readRichComposerDataEntryFromStateDb } = await import("../src/chat-import-merge.js");
+      const {
+        buildActivationManifest,
+        enrichManifestPartialStateFromDisk,
+        normalizeActivationManifest,
+      } = await import("../src/chat-import-activate.js");
+      const { partialStateForCreateNewCommand, partialStateSafeForCreateNew } = await import(
+        "../src/chat-partial-state.js"
+      );
+      const workspaceContext = {
+        workspaceStorageId: "wsid1",
+        folderFsPath: layout.workspaceFolder,
+        chatsWorkspaceKey: md5FolderKey(path.resolve(layout.workspaceFolder)),
+        workspaceIdentifier: { id: "wsid1", uri: { fsPath: layout.workspaceFolder } },
+      } as Parameters<typeof buildActivationManifest>[2];
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(FIXED_NOW_MS);
+      const byMode: Record<string, unknown> = {};
+      for (const mode of SQLITE_MODES) {
+        byMode[mode] = await withSqliteMode(mode, async () => {
+          const enriched = await enrichBundleWithLiveDiskKv(fullBundle, { retries: 1 });
+          const rich = await readRichComposerDataEntryFromStateDb(
+            layout.globalDb,
+            PYTHON_IMPORT_CONVERSATION_ID
+          );
+          const manifest = normalizeActivationManifest(
+            buildActivationManifest(
+              headerOnlyBundle,
+              PYTHON_IMPORT_CONVERSATION_ID,
+              workspaceContext
+            ) as unknown as Record<string, unknown>
+          );
+          const hydrated = await enrichManifestPartialStateFromDisk(manifest, "wsid1");
+          const partial = manifest.partialState as Record<string, unknown>;
+          return normalizeRandomKeys({
+            diskKvSnapshot: enriched.bundle.diskKvSnapshot,
+            rich,
+            hydrated,
+            safeForCreateNew: partialStateSafeForCreateNew(partial),
+            createNewPartial: partialStateForCreateNewCommand(partial),
+          });
+        });
+      }
+      expect(byMode["python-fallback"]).toEqual(byMode.cli);
+      const result = byMode.cli as {
+        diskKvSnapshot?: { rowCount: number };
+        rich: Record<string, unknown> | null;
+        hydrated: boolean;
+        safeForCreateNew: boolean;
+        createNewPartial: Record<string, unknown>;
+      };
+      expect(result.diskKvSnapshot?.rowCount).toBeGreaterThan(0);
+      expect(result.rich?.composerId).toBe(PYTHON_IMPORT_CONVERSATION_ID);
+      expect(result.hydrated).toBe(true);
+      expect(result.safeForCreateNew).toBe(true);
+      expect(result.createNewPartial).not.toHaveProperty("conversationState");
+      expect(result.createNewPartial.composerId).toBe(PYTHON_IMPORT_CONVERSATION_ID);
+    },
+    120_000
+  );
+
   it("python import leaves an unreadable global composerHeaders untouched and says why", async () => {
     const values = { ...keepStateValues(), "composer.composerHeaders": "{truncated" };
     const layout = await makeLayout("blob", values);
