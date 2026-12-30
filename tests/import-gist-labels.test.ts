@@ -32,6 +32,7 @@ describe("import gist workspace picker labels", () => {
     vi.clearAllMocks();
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "import-gist-labels-"));
     process.env.HOME = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
     vi.resetModules();
   });
 
@@ -76,7 +77,7 @@ describe("import gist workspace picker labels", () => {
       label: string;
       description: string;
     }>;
-    expect(firstPickArg[0]!.label).toBe(path.join("~", "repo"));
+    expect(firstPickArg[0]!.label).toBe("~/repo");
     expect(firstPickArg[0]!.description).toBe(key);
   });
 });

@@ -35,7 +35,7 @@ print("ready", flush=True)
 time.sleep(float(sys.argv[2]))
 `;
 
-describe("chat SQLite access with the system SQLite", () => {
+describe.runIf(process.platform === "darwin")("chat SQLite access with the system SQLite", () => {
   const originalEnv = { ...process.env };
   const holders: ChildProcess[] = [];
   let tmpRoot: string;

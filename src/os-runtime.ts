@@ -73,10 +73,7 @@ let sqlite3SafeFlagSupported: boolean | undefined;
 export function subprocessCommandBasename(command: string): string {
   const normalized = command.replace(/\\/g, "/");
   const base = path.basename(normalized);
-  if (base.endsWith(".exe")) {
-    return base.slice(0, -4);
-  }
-  return base;
+  return base.replace(/\.exe$/i, "");
 }
 
 export function isAllowedSubprocessBasename(basename: string): boolean {
@@ -102,6 +99,10 @@ export function scrubbedSubprocessEnv(): NodeJS.ProcessEnv {
     if (value !== undefined && value !== "") {
       env[key] = value;
     }
+  }
+  if (isWin32Platform()) {
+    // Piped Python stdio defaults to the ANSI code page on Windows, which corrupts UTF-8 SQL and paths.
+    env.PYTHONUTF8 = "1";
   }
   return env;
 }
@@ -141,12 +142,8 @@ function looksRelativeCommand(command: string): boolean {
 }
 
 function resolveOnPath(basename: string, pathDirs: string[]): string | undefined {
-  const extensions =
-    process.platform === "win32"
-      ? (scrubbedSubprocessEnv().PATHEXT ?? process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM")
-          .split(";")
-          .filter(Boolean)
-      : [""];
+  // .cmd/.bat shims cannot be spawned with shell: false, so they must not shadow a real executable.
+  const extensions = process.platform === "win32" ? [".exe", ".com"] : [""];
   for (const dir of pathDirs) {
     for (const ext of extensions) {
       const candidate = path.join(dir, basename + ext);
@@ -314,6 +311,68 @@ export function isWin32Platform(): boolean {
   return nodePlatform() === "win32";
 }
 
+/** Compares resolved paths; case-insensitive on Windows, where VS Code lowercases drive letters. */
+export function isSameFsPath(a: string, b: string): boolean {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  return isWin32Platform() ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/** `py` honors script shebangs unless a version is given, so always pin it to Python 3. */
+export function pythonLauncherArgs(command: string): string[] {
+  return subprocessCommandBasename(command).toLowerCase() === "py" ? ["-3"] : [];
+}
+
+export function pythonVersionOutputIndicatesPython3(stdout: string, stderr: string): boolean {
+  return /^Python 3\./m.test(`${stdout}${stderr}`);
+}
+
+export function pythonCommandCandidates(): string[] {
+  return isWin32Platform() ? ["python3", "py", "python"] : ["python3", "python"];
+}
+
+let win32DefaultPython: string | undefined;
+let selectedPythonCommand: string | undefined;
+
+export function registerSelectedPythonCommand(command: string): void {
+  selectedPythonCommand = command.trim();
+}
+
+export function clearSelectedPythonCommand(): void {
+  selectedPythonCommand = undefined;
+}
+
+function defaultPythonCommand(): string {
+  if (selectedPythonCommand) {
+    return selectedPythonCommand;
+  }
+  if (!isWin32Platform()) {
+    return "python3";
+  }
+  if (win32DefaultPython) {
+    return win32DefaultPython;
+  }
+  for (const candidate of pythonCommandCandidates()) {
+    try {
+      const res = spawnSync(
+        resolveSubprocessCommand(candidate),
+        [...pythonLauncherArgs(candidate), "--version"],
+        { env: scrubbedSubprocessEnv(), encoding: "utf-8", shell: false, timeout: 5000 }
+      );
+      if (
+        res.status === 0 &&
+        pythonVersionOutputIndicatesPython3(String(res.stdout), String(res.stderr))
+      ) {
+        win32DefaultPython = candidate;
+        return candidate;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return "python3";
+}
+
 export function nodeProcessPid(): number {
   return process.pid;
 }
@@ -370,9 +429,10 @@ export function spawnSyncCapture(
 export async function spawnPython3Capture(
   options: SpawnPython3Options
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const command = options.command ?? "python3";
+  const command = options.command ?? defaultPythonCommand();
   const resolved = resolveSubprocessCommand(command);
-  const { args, cwd, log } = options;
+  const { cwd, log } = options;
+  const args = [...pythonLauncherArgs(command), ...options.args];
   return await new Promise((resolve, reject) => {
     const proc = spawn(resolved, args, {
       cwd: validateSubprocessCwd(cwd),

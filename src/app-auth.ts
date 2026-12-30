@@ -75,6 +75,7 @@ let inMemoryAppSession: string | undefined;
 let pendingAuthCallbackUri: vscode.Uri | undefined;
 let appAuthActivateReady = false;
 const consumedAuthCodes = new Set<string>();
+const consumedAuthStateNonces = new Set<string>();
 let inFlightAuthCode: string | undefined;
 
 export const AUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -88,6 +89,8 @@ export interface PendingAuthHandoff {
 const PENDING_AUTH_HANDOFF_STATE_KEY = "cursorSync.appAuth.pendingHandoff";
 
 let pendingAuthHandoff: PendingAuthHandoff | undefined;
+/** Redirect URI kept after state verify for token exchange retries until login succeeds. */
+let pendingAuthRedirectUriForExchange: string | undefined;
 
 export function generateAuthStateNonce(byteLength = 32): string {
   return randomBytes(byteLength).toString("base64url");
@@ -99,6 +102,7 @@ export function storePendingAuthHandoff(
   nowMs = Date.now(),
   context?: vscode.ExtensionContext
 ): void {
+  pendingAuthRedirectUriForExchange = undefined;
   pendingAuthHandoff = {
     nonce,
     expiresAtMs: nowMs + AUTH_STATE_TTL_MS,
@@ -131,12 +135,29 @@ export async function clearPersistedAuthHandoff(
   await context.globalState.update(PENDING_AUTH_HANDOFF_STATE_KEY, undefined);
 }
 
+async function clearPersistedAuthHandoffIfNonce(
+  context: vscode.ExtensionContext,
+  nonce: string
+): Promise<void> {
+  const trimmed = nonce.trim();
+  if (pendingAuthHandoff?.nonce === trimmed) {
+    pendingAuthHandoff = undefined;
+  }
+  const onDisk = context.globalState.get<PendingAuthHandoff>(PENDING_AUTH_HANDOFF_STATE_KEY);
+  if (onDisk?.nonce === trimmed) {
+    await context.globalState.update(PENDING_AUTH_HANDOFF_STATE_KEY, undefined);
+  }
+}
+
 export async function resolveAuthRedirectUriForCodeExchange(
   context: vscode.ExtensionContext
 ): Promise<string> {
   const handoff = readPersistedAuthHandoff(context);
   if (handoff) {
     return handoff.redirectUri;
+  }
+  if (pendingAuthRedirectUriForExchange) {
+    return pendingAuthRedirectUriForExchange;
   }
   return buildAuthRedirectUri(context);
 }
@@ -145,12 +166,15 @@ export type AuthStateVerificationResult =
   | { ok: true; redirectUri: string }
   | { ok: false; message: string };
 
-export function verifyAndConsumeAuthHandoff(
+export function verifyAuthHandoff(
   receivedState: string | undefined,
   nowMs = Date.now()
 ): AuthStateVerificationResult {
   const pending = pendingAuthHandoff;
-  pendingAuthHandoff = undefined;
+
+  if (pending && consumedAuthStateNonces.has(pending.nonce)) {
+    return { ok: false, message: "No login in progress. Start sign-in again." };
+  }
 
   if (!receivedState || receivedState.trim().length === 0) {
     return { ok: false, message: "Login callback did not include state." };
@@ -161,6 +185,7 @@ export function verifyAndConsumeAuthHandoff(
   }
 
   if (nowMs > pending.expiresAtMs) {
+    pendingAuthHandoff = undefined;
     return { ok: false, message: "Login state expired. Start sign-in again." };
   }
 
@@ -169,6 +194,36 @@ export function verifyAndConsumeAuthHandoff(
   }
 
   return { ok: true, redirectUri: pending.redirectUri };
+}
+
+/** Consumes handoff for token exchange; call only after a matching state and auth code are present. */
+export function consumeAuthHandoffForExchange(expectedNonce: string): boolean {
+  const nonce = expectedNonce.trim();
+  if (consumedAuthStateNonces.has(nonce)) {
+    return false;
+  }
+  const pending = pendingAuthHandoff;
+  if (!pending || pending.nonce !== nonce) {
+    return false;
+  }
+  consumedAuthStateNonces.add(nonce);
+  pendingAuthHandoff = undefined;
+  return true;
+}
+
+/** @deprecated Prefer verifyAuthHandoff plus consumeAuthHandoffForExchange when a code is present. */
+export function verifyAndConsumeAuthHandoff(
+  receivedState: string | undefined,
+  nowMs = Date.now()
+): AuthStateVerificationResult {
+  const result = verifyAuthHandoff(receivedState, nowMs);
+  if (!result.ok || !receivedState) {
+    return result;
+  }
+  if (!consumeAuthHandoffForExchange(receivedState)) {
+    return { ok: false, message: "No login in progress. Start sign-in again." };
+  }
+  return result;
 }
 
 export function buildSignInUrl(
@@ -622,6 +677,7 @@ async function completeLoginWithCode(
         getAppApiUrl()
       );
     }
+    pendingAuthRedirectUriForExchange = undefined;
     await clearPersistedAuthHandoff(context);
     logAppSessionLoginSucceeded();
     const { refreshSidebar } = await import("./sidebar/index.js");
@@ -661,10 +717,10 @@ function hydratePendingAuthHandoffFromContext(
   }
 }
 
-function handleAuthCallbackUri(
+async function handleAuthCallbackUri(
   context: vscode.ExtensionContext,
   uri: vscode.Uri
-): void {
+): Promise<void> {
   if (!isAuthCallbackUri(uri, context.extension.id)) {
     return;
   }
@@ -675,8 +731,16 @@ function handleAuthCallbackUri(
     return;
   }
   hydratePendingAuthHandoffFromContext(context);
-  const stateResult = verifyAndConsumeAuthHandoff(extractAuthStateFromUri(uri));
+  const receivedState = extractAuthStateFromUri(uri);
+  const stateResult = verifyAuthHandoff(receivedState);
   if (!stateResult.ok) {
+    if (
+      context.globalState &&
+      stateResult.message === "Login state expired. Start sign-in again." &&
+      receivedState
+    ) {
+      await clearPersistedAuthHandoffIfNonce(context, receivedState);
+    }
     vscode.window.showErrorMessage(stateResult.message);
     return;
   }
@@ -685,7 +749,15 @@ function handleAuthCallbackUri(
     vscode.window.showErrorMessage("Login callback did not include a code.");
     return;
   }
-  void completeLoginWithCode(context, code, stateResult.redirectUri);
+  if (!receivedState || !consumeAuthHandoffForExchange(receivedState)) {
+    vscode.window.showErrorMessage("No login in progress. Start sign-in again.");
+    return;
+  }
+  pendingAuthRedirectUriForExchange = stateResult.redirectUri;
+  if (context.globalState) {
+    await clearPersistedAuthHandoff(context);
+  }
+  await completeLoginWithCode(context, code, stateResult.redirectUri);
 }
 
 export function consumePendingAuthCallback(context: vscode.ExtensionContext): void {
@@ -694,13 +766,13 @@ export function consumePendingAuthCallback(context: vscode.ExtensionContext): vo
   const pending = pendingAuthCallbackUri;
   pendingAuthCallbackUri = undefined;
   if (pending) {
-    handleAuthCallbackUri(context, pending);
+    void handleAuthCallbackUri(context, pending);
     return;
   }
 
   const argvUri = findAuthCallbackUriInArgv(nodeProcessArgv(), context.extension.id);
   if (argvUri) {
-    handleAuthCallbackUri(context, argvUri);
+    void handleAuthCallbackUri(context, argvUri);
   }
 }
 
@@ -894,7 +966,7 @@ export function registerAppAuthUriHandler(
         pendingAuthCallbackUri = uri;
         return;
       }
-      handleAuthCallbackUri(context, uri);
+      return handleAuthCallbackUri(context, uri);
     },
   });
 }

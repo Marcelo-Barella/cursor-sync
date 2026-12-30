@@ -106,6 +106,30 @@ describe("validatePullJournalForReplay", () => {
     expect(result.ok).toBe(false);
   });
 
+  it.runIf(process.platform === "win32")(
+    "accepts journal roots that differ only by path casing",
+    async () => {
+      mockRoots.cursorUser = "C:\\Users\\Docker\\AppData\\Roaming\\Cursor";
+      mockRoots.dotCursor = "C:\\Users\\Docker\\.cursor";
+      const storage = "C:\\Users\\Docker\\AppData\\Roaming\\Cursor\\User\\globalStorage\\ext";
+      const journal: PullJournal = {
+        id: "abcd1234567890ae",
+        startedAt: "now",
+        backupDir: expectedBackupDirForJournal(ctx(storage), "abcd1234567890ae"),
+        phase: "writing",
+        entries: [],
+        resolvedRoots: {
+          cursorUser: "c:\\users\\docker\\appdata\\roaming\\cursor",
+          dotCursor: "c:\\users\\docker\\.cursor",
+          cursorUserReal: "c:\\users\\docker\\appdata\\roaming\\cursor",
+          dotCursorReal: "c:\\users\\docker\\.cursor",
+        },
+      };
+      const result = await validatePullJournalForReplay(ctx(storage), journal);
+      expect(result.ok).toBe(true);
+    }
+  );
+
   it("accepts journal backupDir when /var and /private/var aliases differ", async () => {
     const storage = await fs.mkdtemp(path.join(os.tmpdir(), "storage-jval-alias-"));
     const expected = expectedBackupDirForJournal(ctx(storage), "abcd1234567890ae");

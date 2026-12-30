@@ -28,7 +28,7 @@ function cursorRunningWithProcesses(commandLines: readonly string[]): boolean {
   return JSON.parse(res.stdout) as boolean;
 }
 
-describe("transport_chat.py cursor_running", () => {
+describe.runIf(process.platform !== "win32")("transport_chat.py cursor_running", () => {
   it.each([
     ["Linux binary", "/usr/share/cursor/cursor"],
     ["Linux AppImage", "/home/u/Apps/cursor.AppImage --no-sandbox"],

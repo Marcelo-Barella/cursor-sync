@@ -32,13 +32,15 @@ import {
   type ActivationPaths,
 } from "../src/chat-import-activate.js";
 
-const FIXTURE_REPO = "/tmp/cursor-sync-fixture-repo";
+import { FIXTURE_REPO_DIR, FIXTURE_REPO_MD5 } from "./platform-fixture-paths.js";
+
+const FIXTURE_REPO = FIXTURE_REPO_DIR;
 const FIXTURE_CID = "43aae2fb-71fc-4e9c-9add-3e995caaaa80";
 
 const workspaceCtx: WorkspaceContext = {
   workspaceStorageId: "f038a5d2e2e5594b5e779064d4feac57",
   folderFsPath: FIXTURE_REPO,
-  chatsWorkspaceKey: "573b4babd5b2f206e06d748cd840b177",
+  chatsWorkspaceKey: FIXTURE_REPO_MD5,
   workspaceIdentifier: {
     id: "f038a5d2e2e5594b5e779064d4feac57",
     uri: {

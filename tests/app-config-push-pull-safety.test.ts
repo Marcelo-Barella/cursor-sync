@@ -174,6 +174,53 @@ describe("pull journal replay", () => {
     expect(await fs.readFile(target, "utf-8")).toBe("old-content");
   });
 
+  it.runIf(process.platform === "win32")(
+    "rollback restores when journal backup path differs only by case",
+    async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-journal-case-"));
+      const cursorUser = path.join(dir, "cursor-user");
+      await fs.mkdir(cursorUser, { recursive: true });
+      mockRoots.cursorUser = cursorUser;
+      mockRoots.dotCursor = path.join(dir, "dot-cursor");
+      const target = path.join(cursorUser, "settings.json");
+      await fs.writeFile(target, "new-content", "utf-8");
+      const journalId = "abcd1234567890ac";
+      const storage = path.join(dir, "storage");
+      const backupDir = path.join(storage, "backups", `app-config-pull-${journalId}`);
+      await fs.mkdir(backupDir, { recursive: true });
+      const backupFile = `${computeChecksum(Buffer.from("y"))}.backup`;
+      const backupPathOnDisk = path.join(backupDir, backupFile);
+      await fs.writeFile(backupPathOnDisk, "old-content", "utf-8");
+      const backupPathJournal = path.join(backupDir.toUpperCase(), backupFile);
+
+      const ctx = {
+        globalStorageUri: { fsPath: storage },
+        globalState: { get: () => undefined, update: async () => {} },
+      } as never;
+
+      const { rollbackPullJournal } = await import("../src/app-config-pull-files.js");
+      await rollbackPullJournal(ctx, {
+        id: journalId,
+        startedAt: new Date().toISOString(),
+        backupDir,
+        phase: "writing",
+        entries: [
+          {
+            syncKey: "cursor-user/settings.json",
+            absolutePath: target,
+            backupPath: backupPathJournal,
+            createdByPull: false,
+            expectedChecksum: computeChecksum(Buffer.from("old-content")),
+            kind: "file",
+            wroteChecksum: computeChecksum(Buffer.from("new-content")),
+            renameCompleted: true,
+          },
+        ],
+      });
+      expect(await fs.readFile(target, "utf-8")).toBe("old-content");
+    }
+  );
+
   it("shows a dismissible warning when quarantining an invalid journal on replay", async () => {
     const vscode = await import("vscode");
     const showWarning = vi.mocked(vscode.window.showWarningMessage);

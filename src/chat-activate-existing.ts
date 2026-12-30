@@ -15,6 +15,7 @@ import {
   prepareHeadersForImport,
 } from "./chat-import-merge.js";
 import { buildChatBundle, type ChatBundle } from "./chat-persistence.js";
+import { ensurePythonReady } from "./chat-persistence-restore.js";
 import { readStoreDbSnapshot } from "./chat-store-files.js";
 import { runPythonDiskImport } from "./chat-transport-scripts.js";
 import { resolveExtensionSyncRoots } from "./sync-roots.js";
@@ -77,11 +78,13 @@ async function syncDiskLayersForOpen(
   );
   await fs.writeFile(tmpPath, JSON.stringify(bundle, null, 2), "utf8");
   const stateDb = stateDbPathForWorkspaceStorageId(wsCtx.workspaceStorageId);
+  const pythonCommand = await ensurePythonReady();
   const outcome = await runPythonDiskImport({
     bundlePath: tmpPath,
     workspaceFolder: wsCtx.folderFsPath,
     stateDbPath: stateDb,
     extensionPath: context.extensionPath,
+    pythonCommand,
     syncGlobal: true,
     pinRecent: true,
     log: (message) => getLogger().appendLine(message),

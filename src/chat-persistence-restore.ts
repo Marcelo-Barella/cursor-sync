@@ -96,15 +96,26 @@ export async function ensurePythonReady(): Promise<string> {
   }
   const config = vscode.workspace.getConfiguration("cursorSync");
   const configured = config.get<string>("chatImport.pythonPath")?.trim();
-  const candidates = configured ? [configured] : ["python3", "python"];
+  const {
+    pythonCommandCandidates,
+    pythonLauncherArgs,
+    pythonVersionOutputIndicatesPython3,
+    registerConfiguredAbsolutePythonPath,
+    registerSelectedPythonCommand,
+    spawnSyncCapture,
+  } = await import("./os-runtime.js");
+  const candidates = configured ? [configured] : pythonCommandCandidates();
   for (const cand of candidates) {
     try {
-      const { registerConfiguredAbsolutePythonPath, spawnSyncCapture } = await import(
-        "./os-runtime.js"
-      );
       registerConfiguredAbsolutePythonPath(cand);
-      const res = spawnSyncCapture(cand, ["--version"], { encoding: "utf-8" });
-      if (res.status === 0) {
+      const res = spawnSyncCapture(cand, [...pythonLauncherArgs(cand), "--version"], {
+        encoding: "utf-8",
+      });
+      if (
+        res.status === 0 &&
+        pythonVersionOutputIndicatesPython3(res.stdout, res.stderr)
+      ) {
+        registerSelectedPythonCommand(cand);
         pythonInterpreterMemo = cand;
         return cand;
       }
@@ -365,8 +376,9 @@ export async function restoreChatBundle(
 
   const extensionPath = context.extensionUri?.fsPath;
 
+  let pythonCommand: string;
   try {
-    await ensurePythonReady();
+    pythonCommand = await ensurePythonReady();
   } catch (err) {
     throw new Error(
       err instanceof Error ? err.message : "Python 3 not available; set cursorSync.chatImport.pythonPath or install python3."
@@ -386,7 +398,7 @@ export async function restoreChatBundle(
   let workingBundle = bundle;
   const { bundle: diskKvEnriched, warnings: enrichWarnings } = await enrichBundleWithLiveDiskKv(
     workingBundle,
-    { retries: 3, extensionPath }
+    { retries: 3, extensionPath, pythonCommand }
   );
   workingBundle = diskKvEnriched;
   warnings.push(...enrichWarnings);
@@ -409,6 +421,7 @@ export async function restoreChatBundle(
       syncGlobal,
       pinRecent,
       extensionPath,
+      pythonCommand,
       log: (line) => logChatRestoreDebug(line),
     });
     emitChatImportProgress({ conversationId, phase: "A", step: "python-disk-import-done", ok: diskOutcome.ok });
@@ -511,6 +524,7 @@ export async function restoreChatBundle(
           bridgeWaitResultMs: options.bridgeWaitResultMs,
           dryRun: false,
           extensionPath,
+          pythonCommand,
           skipPythonBridge: true,
           log: (line) => logChatRestoreDebug(line),
         }
@@ -631,9 +645,11 @@ export async function enrichImportResultWithBundleInspect(
 ): Promise<LoadChatResult> {
   const extensionPath = context.extensionPath;
   try {
+    const pythonCommand = await ensurePythonReady();
     const inspectOutcome = await runPythonBundleInspect({
       bundlePath,
       extensionPath,
+      pythonCommand,
       log: (line) => logChatRestoreDebug(line),
     });
     if (inspectOutcome.ok) {

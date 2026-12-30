@@ -26,16 +26,16 @@ import {
   processPendingActivation,
 } from "../src/chat-import-activate-watcher.js";
 import type { ChatBundle } from "../src/chat-persistence.js";
-import type { WorkspaceContext } from "../src/chat-workspace-context.js";
+import { md5FolderKey, type WorkspaceContext } from "../src/chat-workspace-context.js";
 
-const FIXTURE_REPO = "/tmp/cursor-sync-watcher-repo";
-const OTHER_REPO = "/tmp/cursor-sync-watcher-other";
+const FIXTURE_REPO = path.join(os.tmpdir(), "cursor-sync-watcher-repo");
+const OTHER_REPO = path.join(os.tmpdir(), "cursor-sync-watcher-other");
 const FIXTURE_CID = "43aae2fb-71fc-4e9c-9add-3e995caaaa80";
 
 const workspaceCtx: WorkspaceContext = {
   workspaceStorageId: "f038a5d2e2e5594b5e779064d4feac57",
   folderFsPath: FIXTURE_REPO,
-  chatsWorkspaceKey: "573b4babd5b2f206e06d748cd840b177",
+  chatsWorkspaceKey: md5FolderKey(path.resolve(FIXTURE_REPO)),
   workspaceIdentifier: {
     id: "f038a5d2e2e5594b5e779064d4feac57",
     uri: {

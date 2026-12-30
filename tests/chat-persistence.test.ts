@@ -12,7 +12,10 @@ import {
 import { md5FolderKey } from "../src/chat-workspace-context.js";
 import type { ChatBundle } from "../src/chat-persistence.js";
 
-const FIXTURE_REPO = "/tmp/cursor-sync-fixture-repo";
+import { FIXTURE_REPO_DIR } from "./platform-fixture-paths.js";
+import { useTempHomeEnv } from "./temp-home-env.js";
+
+const FIXTURE_REPO = FIXTURE_REPO_DIR;
 
 const mockHomedir = vi.hoisted(() => ({ home: undefined as string | undefined }));
 
@@ -24,13 +27,16 @@ vi.mock("node:os", async (importOriginal) => {
   };
 });
 
-const mockWorkspaceFolders = vi.hoisted(() => [
-  {
-    uri: { fsPath: "/tmp/cursor-sync-fixture-repo", scheme: "file" },
-    name: "fixture",
-    index: 0,
-  },
-]);
+const mockWorkspaceFolders = await vi.hoisted(async () => {
+  const { FIXTURE_REPO_DIR } = await import("./platform-fixture-paths.js");
+  return [
+    {
+      uri: { fsPath: FIXTURE_REPO_DIR, scheme: "file" },
+      name: "fixture",
+      index: 0,
+    },
+  ];
+});
 
 vi.mock("vscode", async () => {
   const base = await import("./__mocks__/vscode.js");
@@ -205,15 +211,17 @@ describe("chat-persistence bundle format", () => {
 
 describe("buildChatBundle scoped store lookup", () => {
   let tempHome: string;
+  let restoreHomeEnv: () => void;
 
   beforeEach(async () => {
     tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-scoped-store-"));
     mockHomedir.home = tempHome;
-    process.env.HOME = tempHome;
+    restoreHomeEnv = useTempHomeEnv(tempHome);
   });
 
   afterEach(async () => {
     mockHomedir.home = undefined;
+    restoreHomeEnv();
     await fs.rm(tempHome, { recursive: true, force: true });
     vi.resetModules();
   });
@@ -296,12 +304,11 @@ describe("buildChatBundle scoped store lookup", () => {
 
 describe("restoreChatBundle disk parity", () => {
   let tempHome: string;
-  let savedHome: string | undefined;
+  let restoreHomeEnv: () => void;
 
   beforeEach(async () => {
     tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-restore-"));
-    savedHome = process.env.HOME;
-    process.env.HOME = tempHome;
+    restoreHomeEnv = useTempHomeEnv(tempHome);
     mockRunDiskAndActivationVerify.mockReset();
     mockRunDiskAndActivationVerify.mockResolvedValue([
       { name: "store.db", status: "OK", detail: "mock ok" },
@@ -319,11 +326,7 @@ describe("restoreChatBundle disk parity", () => {
   });
 
   afterEach(async () => {
-    if (savedHome !== undefined) {
-      process.env.HOME = savedHome;
-    } else {
-      delete process.env.HOME;
-    }
+    restoreHomeEnv();
     await fs.rm(tempHome, { recursive: true, force: true });
   });
 
@@ -512,13 +515,12 @@ describe("restoreChatBundle disk parity", () => {
 
 describe("restoreChatBundle import-v2 activation", () => {
   let tempHome: string;
-  let savedHome: string | undefined;
+  let restoreHomeEnv: () => void;
   let runPostImportActivationSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(async () => {
     tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-activate-"));
-    savedHome = process.env.HOME;
-    process.env.HOME = tempHome;
+    restoreHomeEnv = useTempHomeEnv(tempHome);
     mockRunDiskAndActivationVerify.mockReset();
     mockRunDiskAndActivationVerify.mockResolvedValue([
       { name: "store.db", status: "OK", detail: "mock ok" },
@@ -550,11 +552,7 @@ describe("restoreChatBundle import-v2 activation", () => {
 
   afterEach(async () => {
     runPostImportActivationSpy.mockRestore();
-    if (savedHome !== undefined) {
-      process.env.HOME = savedHome;
-    } else {
-      delete process.env.HOME;
-    }
+    restoreHomeEnv();
     await fs.rm(tempHome, { recursive: true, force: true });
   });
 
@@ -673,12 +671,11 @@ describe("restoreChatBundle import-v2 activation", () => {
 
 describe("restoreChatBundle in-process composer activation", () => {
   let tempHome: string;
-  let savedHome: string | undefined;
+  let restoreHomeEnv: () => void;
 
   beforeEach(async () => {
     tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-composer-cmd-"));
-    savedHome = process.env.HOME;
-    process.env.HOME = tempHome;
+    restoreHomeEnv = useTempHomeEnv(tempHome);
     mockRunDiskAndActivationVerify.mockReset();
     mockRunDiskAndActivationVerify.mockResolvedValue([
       { name: "store.db", status: "OK", detail: "mock ok" },
@@ -707,11 +704,7 @@ describe("restoreChatBundle in-process composer activation", () => {
   afterEach(async () => {
     const vscodeMock = await import("./__mocks__/vscode.js");
     vscodeMock.__resetVscodeCommandsMock();
-    if (savedHome !== undefined) {
-      process.env.HOME = savedHome;
-    } else {
-      delete process.env.HOME;
-    }
+    restoreHomeEnv();
     await fs.rm(tempHome, { recursive: true, force: true });
   });
 

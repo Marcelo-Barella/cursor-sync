@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("vscode", () => import("./__mocks__/vscode.js"));
 import type { ChatBundle } from "../src/chat-persistence.js";
 import type { WorkspaceContext } from "../src/chat-workspace-context.js";
+import * as path from "node:path";
+import { FIXTURE_REPO_DIR, FIXTURE_REPO_MD5 } from "./platform-fixture-paths.js";
 import {
   ACTIVATION_DIR,
   formatVerifyCheckLine,
@@ -16,9 +18,9 @@ import {
 } from "../src/chat-import-verify.js";
 
 const CID = "43aae2fb-71fc-4e9c-9add-3e995caaaa80";
-const CHATS_KEY = "573b4babd5b2f206e06d748cd840b177";
+const CHATS_KEY = FIXTURE_REPO_MD5;
 const WS_ID = "f038a5d2e2e5594b5e779064d4feac57";
-const FOLDER = "/tmp/cursor-sync-fixture-repo";
+const FOLDER = FIXTURE_REPO_DIR;
 
 const workspaceContext: WorkspaceContext = {
   workspaceStorageId: WS_ID,
@@ -115,7 +117,8 @@ describe("chat-import-verify", () => {
   });
 
   it("ACTIVATION_DIR points at ~/.cursor/import-activation", () => {
-    expect(ACTIVATION_DIR.endsWith("/.cursor/import-activation")).toBe(true);
+    const suffix = path.join(".cursor", "import-activation");
+    expect(ACTIVATION_DIR.endsWith(suffix)).toBe(true);
   });
 
   describe("verifyImportVisibility", () => {
@@ -133,7 +136,7 @@ describe("chat-import-verify", () => {
     });
 
     it("OK store.db when blobs > 0", async () => {
-      const storePath = `/mock/.cursor/chats/${CHATS_KEY}/${CID}/store.db`;
+      const storePath = path.join("/mock", ".cursor", "chats", CHATS_KEY, CID, "store.db");
       const deps = makeDeps({
         querySqliteRows: async (dbPath, sql) => {
           if (dbPath !== storePath) {
@@ -160,7 +163,7 @@ describe("chat-import-verify", () => {
     });
 
     it("FAIL store.db when file exists but 0 blobs", async () => {
-      const storePath = `/mock/.cursor/chats/${CHATS_KEY}/${CID}/store.db`;
+      const storePath = path.join("/mock", ".cursor", "chats", CHATS_KEY, CID, "store.db");
       const deps = makeDeps({
         querySqliteRows: async (dbPath, sql) => {
           if (dbPath !== storePath) {

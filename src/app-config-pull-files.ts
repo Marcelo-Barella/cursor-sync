@@ -38,6 +38,7 @@ import {
   expectedBackupDirForJournal,
   validatePullJournalForReplay,
 } from "./app-config-journal-validate.js";
+import { isSameFsPath } from "./os-runtime.js";
 import { registerPullFinalize } from "./app-session-coordination.js";
 import type { AppConfigsRunHandle } from "./app-session-coordination.js";
 import { throwIfAppConfigsAborted } from "./app-session-coordination.js";
@@ -193,20 +194,63 @@ async function restoreBackedUpFileNoFollow(
       );
     }
 
-    const destHandle =
-      destStat && destStat.isFile()
-        ? await openFileNoFollow(
-            entry.absolutePath,
-            fsConstants.O_WRONLY | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW
-          )
-        : await fs.open(
-            entry.absolutePath,
-            fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW
-          );
+    const parentInode = await inodeOfParentDirHandle(chain);
+    const { tmpPath, handle: tmpHandle } = await writeUniqueTempInVerifiedParent(
+      chain.parentDirPath,
+      chain.snapshot
+    );
+    let writtenInode: InodeRef | undefined;
     try {
-      await destHandle.writeFile(data);
-    } finally {
-      await destHandle.close();
+      try {
+        await tmpHandle.writeFile(data);
+        await tmpHandle.sync();
+        writtenInode = await inodeOfHandle(tmpHandle);
+      } finally {
+        await tmpHandle.close();
+      }
+    } catch (writeErr) {
+      await safeUnlinkTemp(tmpPath);
+      throw writeErr;
+    }
+
+    let renameDone = false;
+    try {
+      await assertPathInodeSnapshotFresh(snapshot);
+      await assertParentDirInodeUnchangedByPath(chain.parentDirPath, parentInode);
+      await assertRealpathContainedInSyncRoot(entry.absolutePath, entry.syncKey, resolved);
+      await fs.rename(tmpPath, entry.absolutePath);
+      renameDone = true;
+
+      try {
+        await assertRealpathContainedInSyncRoot(entry.absolutePath, entry.syncKey, resolved);
+        if (writtenInode) {
+          const finalHandle = await openFileNoFollow(
+            entry.absolutePath,
+            fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW
+          );
+          try {
+            await assertFinalPathMatchesHandle(finalHandle, entry.absolutePath);
+            const finalInode = await inodeOfHandle(finalHandle);
+            if (finalInode.dev !== writtenInode.dev || finalInode.ino !== writtenInode.ino) {
+              throw new PathVerificationError(
+                `Post-rename file inode does not match written temp for ${entry.absolutePath}`
+              );
+            }
+          } finally {
+            await finalHandle.close();
+          }
+        }
+      } catch (verifyErr) {
+        if (writtenInode && isPathVerificationError(verifyErr)) {
+          await tryCleanupEscapedWrittenFile(entry.absolutePath, writtenInode, undefined);
+        }
+        throw verifyErr;
+      }
+    } catch (err) {
+      if (!renameDone) {
+        await safeUnlinkTemp(tmpPath);
+      }
+      throw err;
     }
   } finally {
     await closeDirChain(chain);
@@ -291,7 +335,7 @@ export async function rollbackPullJournal(
         expectedBackupDirForJournal(context, journal.id),
         path.basename(entry.backupPath)
       );
-      if (path.resolve(entry.backupPath) !== path.resolve(backupExpected)) {
+      if (!isSameFsPath(entry.backupPath, backupExpected)) {
         throw new PathVerificationError("backup path outside journal dir");
       }
 

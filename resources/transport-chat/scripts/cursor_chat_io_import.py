@@ -398,8 +398,9 @@ def import_bundle(
             print(f"[dry-run] would write transcript {target} ({len(raw)} bytes)")
             transcripts_written += 1
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(raw)
+        writable = long_path(target)
+        writable.parent.mkdir(parents=True, exist_ok=True)
+        writable.write_bytes(raw)
         print(f"Wrote transcript {target}")
         transcripts_written += 1
 

@@ -116,7 +116,7 @@ export async function exportDiskKvSnapshot(
  */
 export async function enrichBundleWithLiveDiskKv(
   bundle: ChatBundle,
-  opts?: { retries?: number; extensionPath?: string }
+  opts?: { retries?: number; extensionPath?: string; pythonCommand?: string }
 ): Promise<{ bundle: ChatBundle; warnings: string[] }> {
   const warnings: string[] = [];
   if (bundle.diskKvSnapshot?.rows?.length) {
@@ -137,6 +137,7 @@ export async function enrichBundleWithLiveDiskKv(
           conversationId: bundle.conversationId,
           globalDbPath: globalDb,
           extensionPath: opts.extensionPath,
+          pythonCommand: opts.pythonCommand,
         });
         if (pySnap) {
           snap = pySnap;

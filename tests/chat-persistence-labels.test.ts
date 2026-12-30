@@ -51,6 +51,7 @@ describe("chat persistence project picker labels", () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "chat-persistence-labels-"));
     testEnv.home = tmpRoot;
     process.env.HOME = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
     vi.resetModules();
   });
 
@@ -98,7 +99,7 @@ describe("chat persistence project picker labels", () => {
       description: string;
     }>;
     const localRow = picks.find((p) => p.description !== "skip");
-    expect(localRow!.label).toBe(path.join("~", "dev", "cursor-sync"));
+    expect(localRow!.label).toBe("~/dev/cursor-sync");
     expect(localRow!.description).toBe(projectDirName);
   });
 });

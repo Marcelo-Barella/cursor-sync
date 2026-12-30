@@ -301,9 +301,7 @@ describe("Python runner authorizer (TS filter bypassed)", () => {
 });
 
 describe("fuzz escape corpus", () => {
-  it(
-    "refuses attacks or runs without creating marker databases",
-    async () => {
+  it("refuses attacks or runs without creating marker databases", { timeout: 60_000 }, async () => {
     const raw = await fs.readFile(FUZZ_ESCAPE_FIXTURE, "utf8");
     const cases = raw
       .split(/\n\n+/)
@@ -337,9 +335,7 @@ describe("fuzz escape corpus", () => {
       const extras = entries.filter((name) => name !== "main.db" && name.endsWith(".db"));
       expect(extras).toEqual([]);
     }
-  },
-    120_000
-  );
+  });
 });
 
 describe("differential property: accepted scripts do not create files", () => {
@@ -351,7 +347,7 @@ describe("differential property: accepted scripts do not create files", () => {
     return arr[Math.floor(rng() * arr.length)]!;
   }
 
-  it("random comment/quote/keyword mixes", async () => {
+  it("random comment/quote/keyword mixes", { timeout: 60_000 }, async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-sql-prop-"));
     const db = path.join(dir, "main.db");
     await fs.writeFile(db, "", "utf8");
@@ -393,7 +389,7 @@ describe("differential property: accepted scripts do not create files", () => {
       const extras = entries.filter((name) => name !== "main.db" && name.endsWith(".db"));
       expect(extras).toEqual([]);
     }
-  }, 60_000);
+  });
 });
 
 describe("Python runner defense in depth", () => {

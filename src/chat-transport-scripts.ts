@@ -83,6 +83,7 @@ export interface RunPythonDiskImportOptions {
   syncGlobal?: boolean;
   pinRecent?: boolean;
   extensionPath?: string;
+  pythonCommand?: string;
   log?: (message: string) => void;
 }
 
@@ -135,6 +136,7 @@ export async function runPythonDiskImport(
 
   const { exitCode, stdout, stderr } = await spawnPython3Capture({
     args,
+    command: options.pythonCommand,
     cwd: options.workspaceFolder,
     env: transportChatSubprocessEnv(),
     log: (line) => log(`chat_io: ${line}`),
@@ -146,6 +148,7 @@ export async function runPythonDiskImport(
 export interface RunPythonBundleInspectOptions {
   bundlePath: string;
   extensionPath?: string;
+  pythonCommand?: string;
   log?: (message: string) => void;
 }
 
@@ -176,6 +179,7 @@ export async function runPythonBundleInspect(
   const args = [scriptPath, "inspect", options.bundlePath];
   const { exitCode, stdout, stderr } = await spawnPython3Capture({
     args,
+    command: options.pythonCommand,
     env: transportChatSubprocessEnv(),
     log: (line) => log(`chat_io inspect: ${line}`),
   });
@@ -187,6 +191,7 @@ export interface RunPythonExportDiskKvOptions {
   conversationId: string;
   globalDbPath: string;
   extensionPath?: string;
+  pythonCommand?: string;
 }
 
 /** Layer 4 export via bundled Python when TS sqlite reads fail on live global state.vscdb. */
@@ -213,6 +218,7 @@ export async function runPythonExportDiskKvSnapshot(
   ].join(";");
   const { exitCode, stdout } = await spawnPython3Capture({
     args: ["-c", py, options.globalDbPath, options.conversationId],
+    command: options.pythonCommand,
     cwd: scriptsDir,
     env: transportChatSubprocessEnv(),
   });

@@ -158,10 +158,34 @@ def escape_sql_literal(value: str) -> str:
     return value.replace("'", "''")
 
 
+def is_windows() -> bool:
+    return platform.system() == "Windows"
+
+
+def resolve_folder_path(folder: str) -> str:
+    """Absolute folder path, matching the extension's path.resolve (symlinks kept)."""
+    return os.path.abspath(os.path.expanduser(folder))
+
+
+def long_path(path: Path) -> Path:
+    """Opt in to extended-length paths where Windows would apply the 260 character limit."""
+    text = os.path.abspath(path)
+    if not is_windows() or len(text) < 248 or text.startswith("\\\\?\\"):
+        return path
+    if text.startswith("\\\\"):
+        rest = text[2:].lstrip("\\")
+        return Path("\\\\?\\UNC\\" + rest)
+    return Path("\\\\?\\" + text)
+
+
 def effective_home() -> Path:
-    """Match extension resolveEffectiveUserHome + transportChatSubprocessEnv HOME."""
-    for key in ("HOME", "USERPROFILE"):
-        raw = os.environ.get(key, "").strip()
+    """Match extension resolveEffectiveUserHome + transportChatSubprocessEnv."""
+    if platform.system() == "Windows":
+        raw = os.environ.get("USERPROFILE", "").strip()
+        if raw:
+            return Path(raw).expanduser()
+    else:
+        raw = os.environ.get("HOME", "").strip()
         if raw:
             return Path(raw).expanduser()
     return Path.home()
@@ -256,7 +280,13 @@ def folder_path_from_workspace_uri(uri: str) -> str:
         from urllib.parse import unquote, urlparse
 
         parsed = urlparse(uri)
-        return unquote(parsed.path)
+        decoded = unquote(parsed.path)
+        if is_windows():
+            if parsed.netloc:
+                return os.path.normpath(f"//{unquote(parsed.netloc)}{decoded}")
+            if re.match(r"^/[A-Za-z]:", decoded):
+                return os.path.normpath(decoded[1:])
+        return decoded
     return uri
 
 
@@ -394,7 +424,9 @@ def resolve_workspace_context(
                     if not isinstance(folder, str):
                         continue
                     candidate = absolute_folder_path(folder_path_from_workspace_uri(folder))
-                    if candidate == folder_fs_path:
+                    if candidate == folder_fs_path or os.path.normcase(candidate) == os.path.normcase(
+                        folder_fs_path
+                    ):
                         workspace_storage_id = ent.name
                         break
                     if same_directory is None and is_same_directory(candidate, folder_fs_path):
@@ -406,8 +438,17 @@ def resolve_workspace_context(
 
     chats_key = md5_folder_key(folder_fs_path)
     ws_id = workspace_storage_id or chats_key
-    sep = 1 if platform.system() == "win32" else 47
+    sep = 47
     external = Path(folder_fs_path).as_uri()
+    uri_path = folder_fs_path
+    if is_windows():
+        sep = 1
+        external = re.sub(
+            r"^file:///([A-Za-z]):",
+            lambda m: f"file:///{m.group(1).lower()}%3A",
+            external,
+        )
+        uri_path = re.sub(r"^([A-Za-z]:)", r"/\1", folder_fs_path.replace("\\", "/"))
     return WorkspaceContext(
         workspace_storage_id=ws_id,
         folder_fs_path=folder_fs_path,
@@ -419,7 +460,7 @@ def resolve_workspace_context(
                 "fsPath": folder_fs_path,
                 "_sep": sep,
                 "external": external,
-                "path": folder_fs_path,
+                "path": uri_path,
                 "scheme": "file",
             },
         },

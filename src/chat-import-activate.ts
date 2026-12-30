@@ -82,6 +82,7 @@ export interface RunPythonComposerBridgeOptions {
   dryRun?: boolean;
   bridgeScriptPath?: string | null;
   extensionPath?: string;
+  pythonCommand?: string;
   log?: (message: string) => void;
 }
 
@@ -91,6 +92,7 @@ export interface RunPostImportActivationOptions {
   bridgeWaitResultMs?: number;
   dryRun?: boolean;
   extensionPath?: string;
+  pythonCommand?: string;
   openInNewTab?: boolean;
   /** When true (default inside Cursor Sync), never spawn the Python bridge; IDE only. */
   skipPythonBridge?: boolean;
@@ -753,6 +755,7 @@ export async function runPythonComposerBridge(
 
     const { exitCode, stdout, stderr } = await spawnPython3Capture({
       args,
+      command: options.pythonCommand,
       cwd: rawManifest.workspaceFolder,
       env: transportChatSubprocessEnv(),
       log: (line) => log(`bridge: ${line}`),
@@ -857,6 +860,7 @@ export async function runPostImportActivation(
     waitResultMs: options.bridgeWaitResultMs,
     dryRun: options.dryRun,
     extensionPath: options.extensionPath,
+    pythonCommand: options.pythonCommand,
     log,
   });
 

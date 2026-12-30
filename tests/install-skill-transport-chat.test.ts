@@ -116,7 +116,27 @@ describe("executeInstallSkillTransportChat", () => {
     );
   });
 
-  it("(d) darwin installs transport-chat skill", async () => {
+  it("(d) win32 installs transport-chat skill", async () => {
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    process.env.USERPROFILE = tmpRoot;
+    delete process.env.HOME;
+    vi.resetModules();
+    const vscode = await import("vscode");
+    vi.spyOn(vscode.window, "showErrorMessage").mockImplementation(showErrorMessageMock);
+    vi.spyOn(vscode.window, "showInformationMessage").mockImplementation(
+      showInformationMessageMock
+    );
+    const { executeInstallSkillTransportChat } = await import(
+      "../src/install-skill-transport-chat.js"
+    );
+    const target = path.join(tmpRoot, ".cursor", "skills", "transport-chat");
+    await executeInstallSkillTransportChat(context());
+    expect(showErrorMessageMock).not.toHaveBeenCalled();
+    expect(showInformationMessageMock).toHaveBeenCalled();
+    await expect(fs.access(path.join(target, "SKILL.md"))).resolves.toBeUndefined();
+  });
+
+  it("(e) darwin installs transport-chat skill", async () => {
     Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
     vi.resetModules();
     const vscode = await import("vscode");
@@ -138,7 +158,7 @@ describe("executeInstallSkillTransportChat", () => {
     }
   });
 
-  it("(e) missing bundled VERSION shows error", async () => {
+  it("(f) missing bundled VERSION shows error", async () => {
     await fs.unlink(path.join(bundledRoot, "VERSION"));
     const { executeInstallSkillTransportChat } = await import(
       "../src/install-skill-transport-chat.js"

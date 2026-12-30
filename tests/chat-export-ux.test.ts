@@ -41,6 +41,7 @@ describe("chat-export-ux", () => {
     vi.clearAllMocks();
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "chat-export-ux-"));
     testEnv.home = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
     chatsRoot = path.join(tmpRoot, ".cursor", "chats");
     await fs.mkdir(chatsRoot, { recursive: true });
     vi.resetModules();
@@ -102,6 +103,7 @@ describe("listConversationsForWorkspace labels", () => {
     vi.clearAllMocks();
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "chat-export-ux-"));
     testEnv.home = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
     chatsRoot = path.join(tmpRoot, ".cursor", "chats");
     await fs.mkdir(chatsRoot, { recursive: true });
     vi.resetModules();
@@ -198,7 +200,9 @@ describe("pickChatsForExport workspace labels", () => {
     vi.clearAllMocks();
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "chat-export-ux-"));
     testEnv.home = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
     process.env.HOME = tmpRoot;
+    process.env.USERPROFILE = tmpRoot;
     chatsRoot = path.join(tmpRoot, ".cursor", "chats");
     await fs.mkdir(chatsRoot, { recursive: true });
     vi.resetModules();
@@ -228,7 +232,9 @@ describe("pickChatsForExport workspace labels", () => {
       JSON.stringify({ folder: pathToFileURL(path.resolve(folder)).href }),
       "utf8"
     );
+    const { PATHS_MOCK_USER_LABELS } = await import("./paths-mock-labels.js");
     vi.doMock("../src/paths.js", () => ({
+      ...PATHS_MOCK_USER_LABELS,
       resolveSyncRoots: () => ({
         cursorUser,
         dotCursor: path.join(tmpRoot, ".cursor"),

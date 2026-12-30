@@ -17,6 +17,7 @@ from cursor_chat_io_common import (
     activation_dir,
     activation_pending_path,
     activation_result_path,
+    resolve_folder_path,
 )
 
 PENDING_PATH = activation_pending_path()

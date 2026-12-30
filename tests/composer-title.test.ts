@@ -44,7 +44,7 @@ describe("resolveComposerConversationTitle", () => {
     );
     scanWorkspaceStorageForIdMock.mockResolvedValue("ws-storage-1");
     querySqliteRowsMock.mockImplementation(async (dbPath: string) => {
-      if (dbPath.includes("workspaceStorage/ws-storage-1")) {
+      if (dbPath.replace(/\\/g, "/").includes("workspaceStorage/ws-storage-1")) {
         return [
           {
             value: JSON.stringify({

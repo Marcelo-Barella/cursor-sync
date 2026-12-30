@@ -16,7 +16,10 @@ import {
 import { accessPathOutcome } from "./transcripts-sqlite.js";
 import { resolveChatsRoot } from "./transcripts-cursor-paths.js";
 import {
+  isWindowsFileLockError,
+  renameWhenUnlocked,
   storeDbOpenWalBlockedMessage,
+  storeDbReplaceTempPath,
   writeStoreDbReplacing,
 } from "./chat-store-files.js";
 import type {
@@ -387,20 +390,26 @@ export async function applyRestoreOperations(
       } else {
         const tmpPath = `${operation.absolutePath}.tmp`;
         await fs.writeFile(tmpPath, operation.content);
-        await fs.rename(tmpPath, operation.absolutePath);
+        await renameWhenUnlocked(tmpPath, operation.absolutePath);
       }
       writtenCount += 1;
     } catch (error) {
       logger.appendLine(
         `[${new Date().toISOString()}] Transcript write failed for ${operation.absolutePath}: ${error instanceof Error ? error.message : String(error)}`
       );
+      await fs.rm(`${operation.absolutePath}.tmp`, { force: true }).catch(() => undefined);
+      if (operation.kind === "store") {
+        await fs.rm(storeDbReplaceTempPath(operation.absolutePath), { force: true }).catch(() => undefined);
+      }
       await rollbackFromBackup(backupEntries);
       await Promise.all(
         createdPaths.map((createdPath) => fs.rm(createdPath, { force: true }).catch(() => undefined))
       );
       return {
         ok: false,
-        message: "Transcript import failed: file write error. Existing files were rolled back.",
+        message: isWindowsFileLockError(error)
+          ? "Transcript import failed: a destination file is locked by another program. Existing files were rolled back. Close the chat or quit Cursor, then try again."
+          : "Transcript import failed: file write error. Existing files were rolled back.",
       };
     }
   }
