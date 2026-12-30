@@ -11,6 +11,7 @@
 - Chat export includes messages that are still only in the `store.db` write-ahead log.
 - Importing over an existing chat removes its old write-ahead log, which could bring the previous chat back.
 - Chat import finds the Cursor workspace when the folder path differs by letter case, Unicode form, or symlink.
+- The transport-chat skill can be installed on macOS, and `transport_chat.py` starts again on every platform and detects a running `Cursor.app`.
 
 ## v0.9.0-staging.14
 
