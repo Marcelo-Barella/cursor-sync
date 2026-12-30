@@ -6,6 +6,7 @@ import {
   mergeComposerHeadersChain,
 } from "./composer-merge.js";
 import { getActiveExtensionContext } from "./extension-host-context.js";
+import { isWin32Platform } from "./os-runtime.js";
 import { deriveCursorUserDirFromGlobalStorage } from "./paths.js";
 import { __chatPersistenceInternals } from "./transcripts.js";
 
@@ -64,13 +65,21 @@ const LOCKED_COPY_RETRY_DELAYS_MS = [100, 250, 500, 1000];
  * SQLite locks a byte range at the 1 GiB offset while writing. On Windows that lock is mandatory,
  * so copying a larger live database fails with EBUSY until the writer commits.
  */
+function isRetryableLockedCopyError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "EBUSY") {
+    return true;
+  }
+  return isWin32Platform() && (code === "EPERM" || code === "EACCES");
+}
+
 async function copyFileWhenUnlocked(source: string, dest: string): Promise<void> {
   for (const delayMs of LOCKED_COPY_RETRY_DELAYS_MS) {
     try {
       await fs.copyFile(source, dest);
       return;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EBUSY") {
+      if (!isRetryableLockedCopyError(error)) {
         throw error;
       }
       await new Promise((resolve) => setTimeout(resolve, delayMs));

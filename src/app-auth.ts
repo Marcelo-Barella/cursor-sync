@@ -150,7 +150,6 @@ export function verifyAndConsumeAuthHandoff(
   nowMs = Date.now()
 ): AuthStateVerificationResult {
   const pending = pendingAuthHandoff;
-  pendingAuthHandoff = undefined;
 
   if (!receivedState || receivedState.trim().length === 0) {
     return { ok: false, message: "Login callback did not include state." };
@@ -161,6 +160,7 @@ export function verifyAndConsumeAuthHandoff(
   }
 
   if (nowMs > pending.expiresAtMs) {
+    pendingAuthHandoff = undefined;
     return { ok: false, message: "Login state expired. Start sign-in again." };
   }
 
@@ -168,6 +168,7 @@ export function verifyAndConsumeAuthHandoff(
     return { ok: false, message: "Login state did not match. Start sign-in again." };
   }
 
+  pendingAuthHandoff = undefined;
   return { ok: true, redirectUri: pending.redirectUri };
 }
 
@@ -583,19 +584,15 @@ function handleAuthCallbackUri(
     );
     return;
   }
-  const hadInMemoryHandoff = pendingAuthHandoff !== undefined;
   if (!pendingAuthHandoff && context.globalState) {
     pendingAuthHandoff = readPersistedAuthHandoff(context);
   }
-  const rehydratedHandoffFromDisk =
-    !hadInMemoryHandoff && pendingAuthHandoff !== undefined;
   const stateResult = verifyAndConsumeAuthHandoff(extractAuthStateFromUri(uri));
   if (!stateResult.ok) {
-    const clearPersistedHandoff =
+    if (
       context.globalState &&
-      (!rehydratedHandoffFromDisk ||
-        stateResult.message === "Login state expired. Start sign-in again.");
-    if (clearPersistedHandoff) {
+      stateResult.message === "Login state expired. Start sign-in again."
+    ) {
       void clearPersistedAuthHandoff(context);
     }
     vscode.window.showErrorMessage(stateResult.message);

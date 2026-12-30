@@ -383,6 +383,10 @@ describe("app-auth sign-in URL and state", () => {
       ok: false,
       message: "Login state did not match. Start sign-in again.",
     });
+    expect(verifyAndConsumeAuthHandoff("expected-state")).toEqual({
+      ok: true,
+      redirectUri: testRedirectUri,
+    });
   });
 
   it("verifyAndConsumeAuthHandoff rejects expired state", async () => {
