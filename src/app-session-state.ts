@@ -8,6 +8,8 @@ import {
 import { isLoggingOut } from "./app-session-coordination.js";
 import { getAppApiUrl } from "./config/urls.js";
 import { resolveAppSessionEmail } from "./app-session-identity.js";
+import { clearLocalUnlockForLogout } from "./e2e/gate.js";
+import { parseAppSessionClaims } from "./e2e/session-user.js";
 
 export const APP_SESSION_USER_EMAIL_KEY = "cursorSync.appSession.userEmail";
 export const APP_SESSION_EXPIRED_KEY = "cursorSync.appSession.expired";
@@ -44,6 +46,13 @@ export async function readCachedAppSessionEmail(
 export async function clearAppSessionArtifactsForLogout(
   context: vscode.ExtensionContext
 ): Promise<boolean> {
+  const sessionToken = await getAppSession(context);
+  const sessionUserId = sessionToken ? parseAppSessionClaims(sessionToken)?.userId : undefined;
+  try {
+    await clearLocalUnlockForLogout(context, sessionUserId);
+  } catch {
+    return false;
+  }
   const sessionCleared = await clearAppSessionForLogout(context);
   if (!sessionCleared) {
     return false;

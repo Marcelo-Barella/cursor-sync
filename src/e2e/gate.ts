@@ -327,6 +327,38 @@ export function onAppSessionCleared(context?: vscode.ExtensionContext): void {
   invalidateE2eGateSnapshot();
 }
 
+export async function clearLocalUnlockForLogout(
+  context: vscode.ExtensionContext,
+  sessionUserId: string | undefined
+): Promise<void> {
+  const userIds = new Set<string>();
+  const keyVersions = new Set<number>([1]);
+  const lastUserId = context.globalState.get<string>("cursorSync.e2e.lastUserId");
+  for (const userId of [lastUserId, sessionUserId, cachedSnapshot?.userId]) {
+    if (userId) {
+      userIds.add(userId);
+    }
+  }
+  for (const version of context.globalState.get<number[]>("cursorSync.e2e.dekVersions") ?? []) {
+    keyVersions.add(version);
+  }
+  if (cachedSnapshot?.keyVersion) {
+    keyVersions.add(cachedSnapshot.keyVersion);
+  }
+  for (const userId of userIds) {
+    for (const version of keyVersions) {
+      await clearStoredDekForUser(context, userId, version);
+      if (await loadStoredDek(context, userId, version)) {
+        throw new Error("Stored sync key is still present after delete.");
+      }
+    }
+  }
+  await context.globalState.update("cursorSync.e2e.dekVersions", undefined);
+  await context.globalState.update("cursorSync.e2e.lastUserId", undefined);
+  invalidateE2eGateSnapshot();
+  await invalidateKeysGateCache(context);
+}
+
 export async function lockLocalDek(context: vscode.ExtensionContext): Promise<void> {
   const userId = context.globalState.get<string>("cursorSync.e2e.lastUserId");
   const versions = context.globalState.get<number[]>("cursorSync.e2e.dekVersions") ?? [];
