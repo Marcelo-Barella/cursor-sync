@@ -468,8 +468,8 @@ export async function removeEmptyParentDirsWithinRoot(
 ): Promise<void> {
   const root = path.resolve(rootPath);
   let dir = path.dirname(path.resolve(filePath));
-  while (dir.length >= root.length && isPathInsideRoot(dir, root)) {
-    if (dir === root) {
+  while (isPathInsideRoot(dir, root)) {
+    if (pathsAreEqual(dir, root)) {
       break;
     }
     try {

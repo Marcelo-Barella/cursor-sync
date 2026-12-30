@@ -337,4 +337,20 @@ describe("darwin logout keychain", () => {
     expect(ctx._secretsStore.has(APP_SESSION_SECRET)).toBe(false);
     expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBeUndefined();
   });
+
+  it("allows sign-in after keychain logout timeout cleared pending flag", async () => {
+    const {
+      setAppSession,
+      getAppSession,
+      PENDING_SECRET_CLEAR_KEY,
+    } = await import("../src/app-auth.js");
+    const token = makeJwt({ email: "user@example.com" });
+    const ctx = makeContext();
+    await ctx.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
+    await ctx.secrets.store(APP_SESSION_SECRET, "stale-token");
+    await setAppSession(ctx as never, token);
+
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBeUndefined();
+    expect(await getAppSession(ctx as never)).toBe(token);
+  });
 });

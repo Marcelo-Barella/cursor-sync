@@ -335,6 +335,13 @@ describe("workspace folder identity", () => {
     await expectBothRuntimes(link, "ws-real", real);
   });
 
+  it("does not create a database file when the path is missing", async () => {
+    const missing = path.join(tmpRoot, "missing-state.vscdb");
+    const { querySqliteRows } = await import("../src/transcripts-sqlite.js");
+    await expect(querySqliteRows(missing, "PRAGMA user_version;")).rejects.toThrow();
+    await expect(fs.access(missing)).rejects.toThrow();
+  });
+
   it("imports the bundled transport_chat entrypoint", async () => {
     await execFileAsync(
       "python3",

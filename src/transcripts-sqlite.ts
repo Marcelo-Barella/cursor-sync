@@ -608,6 +608,11 @@ export async function runSqliteQuery(
     if (immutable || !isSqliteCannotOpenError(error) || (await sqliteWalHasContent(dbPath))) {
       throw error;
     }
+    try {
+      await fs.access(dbPath);
+    } catch {
+      throw error;
+    }
   }
   const result = await runSqliteQuery(dbPath, sql, "immutable");
   return (await sqliteWalHasContent(dbPath)) ? runSqliteQuery(dbPath, sql) : result;

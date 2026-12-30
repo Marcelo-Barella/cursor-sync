@@ -72,6 +72,26 @@ describe("macOS platform paths", () => {
     expect(unsafe).toBe(false);
   });
 
+  it("removeEmptyParentDirs stops at sync root when path casing differs", async () => {
+    const cursorUser = path.join(tmpRoot, "User");
+    const nestedDir = path.join(cursorUser, "snippets", "pkg");
+    const filePath = path.join(nestedDir, "orphan.json");
+    await fs.mkdir(nestedDir, { recursive: true });
+    await fs.writeFile(filePath, "{}");
+    await fs.unlink(filePath);
+    const { removeEmptyParentDirsWithinRoot, resolveSyncRootsRealpaths } = await import(
+      "../src/app-config-sync-path-safety.js"
+    );
+    const resolved = await resolveSyncRootsRealpaths({
+      cursorUser,
+      dotCursor: path.join(tmpRoot, ".cursor"),
+    });
+    const rootVariant = path.join(tmpRoot, "user");
+    await removeEmptyParentDirsWithinRoot(filePath, rootVariant, resolved.cursorUserReal);
+    await expect(fs.stat(cursorUser)).resolves.toBeDefined();
+    await expect(fs.access(path.join(cursorUser, "snippets", "pkg"))).rejects.toThrow();
+  });
+
   it("activation watcher matches workspace folders across case and realpath", async () => {
     const workspace = path.join(tmpRoot, "Repo");
     await fs.mkdir(workspace, { recursive: true });
