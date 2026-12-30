@@ -199,20 +199,57 @@ async function restoreBackedUpFileNoFollow(
       chain.parentDirPath,
       chain.snapshot
     );
+    let writtenInode: InodeRef | undefined;
     try {
-      await tmpHandle.writeFile(data);
-      await tmpHandle.sync();
-    } finally {
-      await tmpHandle.close();
+      try {
+        await tmpHandle.writeFile(data);
+        await tmpHandle.sync();
+        writtenInode = await inodeOfHandle(tmpHandle);
+      } finally {
+        await tmpHandle.close();
+      }
+    } catch (writeErr) {
+      await safeUnlinkTemp(tmpPath);
+      throw writeErr;
     }
+
+    let renameDone = false;
     try {
       await assertPathInodeSnapshotFresh(snapshot);
       await assertParentDirInodeUnchangedByPath(chain.parentDirPath, parentInode);
       await assertRealpathContainedInSyncRoot(entry.absolutePath, entry.syncKey, resolved);
       await fs.rename(tmpPath, entry.absolutePath);
-      await assertRealpathContainedInSyncRoot(entry.absolutePath, entry.syncKey, resolved);
+      renameDone = true;
+
+      try {
+        await assertRealpathContainedInSyncRoot(entry.absolutePath, entry.syncKey, resolved);
+        if (writtenInode) {
+          const finalHandle = await openFileNoFollow(
+            entry.absolutePath,
+            fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW
+          );
+          try {
+            await assertFinalPathMatchesHandle(finalHandle, entry.absolutePath);
+            const finalInode = await inodeOfHandle(finalHandle);
+            if (finalInode.dev !== writtenInode.dev || finalInode.ino !== writtenInode.ino) {
+              throw new PathVerificationError(
+                `Post-rename file inode does not match written temp for ${entry.absolutePath}`
+              );
+            }
+          } finally {
+            await finalHandle.close();
+          }
+        }
+      } catch (verifyErr) {
+        if (writtenInode && isPathVerificationError(verifyErr)) {
+          await tryCleanupEscapedWrittenFile(entry.absolutePath, writtenInode, undefined);
+        }
+        throw verifyErr;
+      }
     } catch (err) {
-      await safeUnlinkTemp(tmpPath);
+      if (!renameDone) {
+        await safeUnlinkTemp(tmpPath);
+      }
       throw err;
     }
   } finally {
