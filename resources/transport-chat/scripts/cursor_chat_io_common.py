@@ -163,14 +163,8 @@ def is_windows() -> bool:
 
 
 def resolve_folder_path(folder: str) -> str:
-    """Absolute folder path, matching the extension's path.resolve on Windows.
-
-    Path.resolve() rewrites drive-letter case there, which changes the md5 chats key.
-    """
-    expanded = Path(folder).expanduser()
-    if is_windows():
-        return os.path.abspath(expanded)
-    return str(expanded.resolve())
+    """Absolute folder path, matching the extension's path.resolve (symlinks kept)."""
+    return os.path.abspath(os.path.expanduser(folder))
 
 
 def long_path(path: Path) -> Path:

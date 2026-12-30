@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { systemTmpDir } from "./os-runtime.js";
+import { isWin32Platform, systemTmpDir } from "./os-runtime.js";
 import { backupSqliteDb, sqliteWalHasContent } from "./transcripts-sqlite.js";
 
 export interface StoreDbSnapshot {
@@ -40,6 +40,29 @@ export async function storeDbOpenWalBlockedMessage(
   }
 }
 
+const LOCKED_RENAME_RETRY_DELAYS_MS = [100, 250, 500];
+
+export function isWindowsFileLockError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return isWin32Platform() && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
+}
+
+/** Windows refuses to rename over a file another process holds open, such as a live store.db. */
+export async function renameWhenUnlocked(source: string, dest: string): Promise<void> {
+  for (const delayMs of LOCKED_RENAME_RETRY_DELAYS_MS) {
+    try {
+      await fs.rename(source, dest);
+      return;
+    } catch (error) {
+      if (!isWindowsFileLockError(error)) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  await fs.rename(source, dest);
+}
+
 export async function writeStoreDbReplacing(
   storeDbPath: string,
   content: Buffer
@@ -47,7 +70,7 @@ export async function writeStoreDbReplacing(
   await fs.mkdir(path.dirname(storeDbPath), { recursive: true });
   const tmpPath = `${storeDbPath}.replace.tmp`;
   await fs.writeFile(tmpPath, content);
-  await fs.rename(tmpPath, storeDbPath);
+  await renameWhenUnlocked(tmpPath, storeDbPath);
   await removeStoreDbSidecars(storeDbPath);
 }
 

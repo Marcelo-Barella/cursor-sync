@@ -3,7 +3,6 @@ import { USER_LABEL_DOT_CURSOR, USER_LABEL_DOT_CURSOR_CHATS, USER_LABEL_DOT_CURS
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getLogger } from "./diagnostics.js";
-import { isWin32Platform } from "./os-runtime.js";
 import { createBackup, pruneOldBackups, rollbackFromBackup } from "./rollback.js";
 import type { GistResponse } from "./types.js";
 import {
@@ -17,6 +16,8 @@ import {
 import { accessPathOutcome } from "./transcripts-sqlite.js";
 import { resolveChatsRoot } from "./transcripts-cursor-paths.js";
 import {
+  isWindowsFileLockError,
+  renameWhenUnlocked,
   storeDbOpenWalBlockedMessage,
   writeStoreDbReplacing,
 } from "./chat-store-files.js";
@@ -304,29 +305,6 @@ export async function previewRestoreOperations(
   }
 
   return preview;
-}
-
-const LOCKED_RENAME_RETRY_DELAYS_MS = [100, 250, 500];
-
-function isWindowsFileLockError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return isWin32Platform() && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
-}
-
-/** Windows refuses to rename over a file another process holds open, such as a live store.db. */
-async function renameWhenUnlocked(source: string, dest: string): Promise<void> {
-  for (const delayMs of LOCKED_RENAME_RETRY_DELAYS_MS) {
-    try {
-      await fs.rename(source, dest);
-      return;
-    } catch (error) {
-      if (!isWindowsFileLockError(error)) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
-  await fs.rename(source, dest);
 }
 
 export async function applyRestoreOperations(
