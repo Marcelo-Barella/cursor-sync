@@ -91,15 +91,25 @@ export async function copyStateDbTriple(
   let wal: string | undefined;
   let shm: string | undefined;
   try {
+    await fs.access(walSrc);
     const outWal = path.join(destDir, "state.vscdb-wal");
-    await fs.copyFile(walSrc, outWal);
+    await copyFileWhenUnlocked(walSrc, outWal);
     wal = outWal;
-  } catch {}
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+  }
   try {
+    await fs.access(shmSrc);
     const outShm = path.join(destDir, "state.vscdb-shm");
-    await fs.copyFile(shmSrc, outShm);
+    await copyFileWhenUnlocked(shmSrc, outShm);
     shm = outShm;
-  } catch {}
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+  }
   return { main: outMain, wal, shm };
 }
 

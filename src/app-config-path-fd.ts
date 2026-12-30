@@ -248,7 +248,7 @@ export async function openFileNoFollow(filePath: string, flags: number): Promise
 
 export async function openFileForInPlaceRestoreWrite(filePath: string): Promise<FileHandle> {
   if (isWin32Platform()) {
-    return fs.open(filePath, fsConstants.O_CREAT | fsConstants.O_WRONLY | fsConstants.O_TRUNC);
+    return fs.open(filePath, fsConstants.O_RDWR);
   }
   return openFileNoFollow(
     filePath,

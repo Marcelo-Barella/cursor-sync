@@ -9,6 +9,7 @@ import { getLogger } from "./diagnostics.js";
 import type { ResolvedSyncRoots } from "./app-config-sync-path-safety.js";
 import {
   assertFinalPathMatchesHandle,
+  assertInodesMatch,
   assertParentDirInodeUnchangedByPath,
   assertPathInodeSnapshotFresh,
   assertRealpathContainedInSyncRoot,
@@ -201,7 +202,19 @@ async function restoreBackedUpFileNoFollow(
         ? await openFileForInPlaceRestoreWrite(entry.absolutePath)
         : await openFileForRestoreCreate(entry.absolutePath);
     try {
+      if (destStat?.isFile()) {
+        const lastSeg = snapshot.segments[snapshot.segments.length - 1];
+        if (lastSeg) {
+          assertInodesMatch(
+            lastSeg.inode,
+            await inodeOfHandle(destHandle),
+            `Rollback target ${entry.absolutePath}`
+          );
+        }
+        await destHandle.truncate(0);
+      }
       await destHandle.writeFile(data);
+      await assertRealpathContainedInSyncRoot(entry.absolutePath, entry.syncKey, resolved);
     } finally {
       await destHandle.close();
     }
