@@ -39,7 +39,7 @@ import {
   wasAppConfigsLogoutAbort,
 } from "./app-session-coordination.js";
 import type { E2eConfigsManifestPayload } from "./e2e/manifest-payload.js";
-import { generateExtensionsJson } from "./extensions.js";
+import { applySyncedExtensionList, generateExtensionsJson } from "./extensions.js";
 import { addSyncHistoryEntry, getLogger } from "./diagnostics.js";
 import {
   formatPullEmptyToast,
@@ -91,6 +91,7 @@ import {
   clearSyncDeclines,
   filterPushKeysRespectingDeclines,
   loadSyncDeclineStore,
+  pullDeclineBlocksRemote,
   pruneResolvedDeclines,
   recordDeclinedLocalDelete,
   recordDeclinedPullOverwrite,
@@ -1298,6 +1299,91 @@ async function resolveRemoteFileContent(
   return decodePayloadFileContent(file, manifestEntry);
 }
 
+async function listKeptLocalPullKeys(
+  context: vscode.ExtensionContext,
+  candidates: Array<{ syncKey: string; localChecksum?: string }>,
+  manifest: Manifest,
+  keyFilter: Set<string> | undefined
+): Promise<string[]> {
+  if (keyFilter || candidates.length === 0) {
+    return [];
+  }
+  const declines = await loadSyncDeclineStore(context);
+  return candidates
+    .filter(
+      (f) =>
+        f.localChecksum !== undefined &&
+        pullDeclineBlocksRemote(declines[f.syncKey], manifest.files[f.syncKey]?.checksum)
+    )
+    .map((f) => f.syncKey);
+}
+
+function notifyKeptLocalPullSkipped(
+  context: vscode.ExtensionContext,
+  destinationLabel: string,
+  keys: string[]
+): void {
+  const preview = keys.slice(0, 3).join(", ");
+  const suffix = keys.length > 3 ? ` (+${keys.length - 3} more)` : "";
+  void Promise.resolve(
+    vscode.window.showInformationMessage(
+      `Pull from ${destinationLabel}: up to date. Kept your local ${preview}${suffix}.`,
+      "Review"
+    )
+  ).then(async (choice) => {
+    if (choice !== "Review") {
+      return;
+    }
+    await clearSyncDeclines(context, keys);
+    await vscode.commands.executeCommand("cursorSync.pull");
+  });
+}
+
+async function applyRemoteExtensionListAfterPull(
+  context: vscode.ExtensionContext,
+  manifest: Manifest,
+  remotePayloadFiles: Record<string, AppConfigsPayloadFile>,
+  e2e: { dek: Buffer; userId: string; keyVersion: number },
+  trigger: AppConfigsSyncTrigger,
+  logger: vscode.OutputChannel
+): Promise<void> {
+  if (trigger === "scheduled") {
+    return;
+  }
+  const manifestEntry = manifest.files[GENERATED_EXTENSIONS_SYNC_KEY];
+  const file = remotePayloadFiles[GENERATED_EXTENSIONS_SYNC_KEY];
+  if (!manifestEntry || !file) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] Pull app configs: remote has no extension list`
+    );
+    return;
+  }
+  try {
+    const content = await resolveRemoteFileContent(
+      context,
+      GENERATED_EXTENSIONS_SYNC_KEY,
+      file,
+      manifestEntry,
+      e2e
+    );
+    if (!content) {
+      logger.appendLine(
+        `[${new Date().toISOString()}] Pull app configs: extension list could not be read from storage`
+      );
+      return;
+    }
+    void applySyncedExtensionList(content.toString("utf-8"), logger).catch((err: unknown) => {
+      logger.appendLine(
+        `[${new Date().toISOString()}] Extension list sync failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    });
+  } catch (err) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] Extension list sync failed: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+}
+
 function remoteManifestFilesFromConfigsApi(
   remote: Awaited<ReturnType<typeof fetchConfigsApi>>,
   e2e: { dek: Buffer; userId: string; keyVersion: number }
@@ -2317,6 +2403,20 @@ export async function executePullAppConfigs(
     filesToWrite.length = 0;
     filesToWrite.push(...pullWriteCandidates);
 
+    const keptLocalKeys = safeMode
+      ? await listKeptLocalPullKeys(context, filesToWrite, manifest, keyFilter)
+      : [];
+    const skippedKeptLocalKeys =
+      keptLocalKeys.length > 0 && keptLocalKeys.length === filesToWrite.length
+        ? keptLocalKeys
+        : [];
+    if (skippedKeptLocalKeys.length > 0) {
+      logger.appendLine(
+        `[${new Date().toISOString()}] Pull app configs: kept local (declined earlier at same remote version): ${skippedKeptLocalKeys.join(", ")}`
+      );
+      filesToWrite.length = 0;
+    }
+
     const offeredPullKeys = filesToWrite.map((f) => f.syncKey);
     if (safeMode && filesToWrite.length > 0) {
       const items = filesToWrite.map((f) => ({
@@ -2531,6 +2631,8 @@ export async function executePullAppConfigs(
         } else {
           vscode.window.showInformationMessage(emptyMsg);
         }
+      } else if (trigger === "manual" && skippedKeptLocalKeys.length > 0) {
+        notifyKeptLocalPullSkipped(context, destinationLabel, skippedKeptLocalKeys);
       } else if (trigger === "manual") {
         vscode.window.showInformationMessage(
           `Pull from ${destinationLabel}: up to date.`
@@ -2538,6 +2640,14 @@ export async function executePullAppConfigs(
       }
       logger.appendLine(
         `[${new Date().toISOString()}] Pull app configs succeeded: 0 files`
+      );
+      await applyRemoteExtensionListAfterPull(
+        context,
+        manifest,
+        remotePayloadFiles,
+        e2e,
+        trigger,
+        logger
       );
       return "success";
     }
@@ -2822,6 +2932,14 @@ export async function executePullAppConfigs(
     if (pullPartial && totalPulled === 0) {
       return "failure";
     }
+    await applyRemoteExtensionListAfterPull(
+      context,
+      manifest,
+      remotePayloadFiles,
+      e2e,
+      trigger,
+      logger
+    );
     if (pullPartial) {
       return "partial";
     }

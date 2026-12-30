@@ -48,7 +48,12 @@ vi.mock("../src/diagnostics.js", () => ({
   addSyncHistoryEntry: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("../src/extensions.js", () => ({ generateExtensionsJson: () => "[]" }));
+const applySyncedExtensionListMock = vi.hoisted(() => vi.fn());
+
+vi.mock("../src/extensions.js", () => ({
+  generateExtensionsJson: () => "[]",
+  applySyncedExtensionList: applySyncedExtensionListMock,
+}));
 
 vi.mock("../src/paths.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/paths.js")>();
@@ -265,12 +270,13 @@ async function seedBaseline(context: vscode.ExtensionContext): Promise<void> {
   });
 }
 
-describe("staging.36 F3-X decline pull then Sync Now push", () => {
+describe("staging.36 F3-X decline pull then Sync Now conflict", () => {
   beforeEach(async () => {
     vi.resetModules();
     diskStore.clear();
     safeModeRef.value = true;
     showQuickPickMock.mockReset();
+    applySyncedExtensionListMock.mockReset().mockResolvedValue(undefined);
     putR2ObjectMock.mockReset().mockResolvedValue(200);
     putEncryptedR2ObjectMock.mockReset().mockResolvedValue(undefined);
     putConfigsManifestWithRetryMock.mockReset().mockResolvedValue({
@@ -340,7 +346,7 @@ describe("staging.36 F3-X decline pull then Sync Now push", () => {
     vi.unstubAllGlobals();
   });
 
-  it("safeMode true: decline overwrite, baseline unchanged, Sync Now pushes edit, then remote drift is conflict", async () => {
+  it("safeMode true: decline overwrite, baseline unchanged, Sync Now reports conflict, manual push uploads edit, then remote drift is conflict", async () => {
     const ctx = makeContext();
     await seedBaseline(ctx);
 
@@ -373,8 +379,8 @@ describe("staging.36 F3-X decline pull then Sync Now push", () => {
       "../src/app-configs.js"
     );
     const plan = await determineAppStorageSyncAction(ctx, { trigger: "syncNow" });
-    expect(plan.action).toBe("push");
-    if (plan.action === "push") {
+    expect(plan.action).toBe("conflict");
+    if (plan.action === "conflict") {
       expect(plan.keys).toContain(SYNC_KEY);
     }
 
@@ -397,7 +403,7 @@ describe("staging.36 F3-X decline pull then Sync Now push", () => {
       manifest: remotePayload(EDITED_CHK).manifest,
     } as Awaited<ReturnType<typeof packageFiles>>);
 
-    const pushOk = await executePushAppConfigs(ctx, { trigger: "syncNow" });
+    const pushOk = await executePushAppConfigs(ctx, { trigger: "manual" });
     expect(pushOk).toBe(true);
     expect(putEncryptedR2ObjectMock).toHaveBeenCalled();
     expect(putConfigsManifestWithRetryMock).toHaveBeenCalled();
@@ -479,5 +485,94 @@ describe("staging.36 F3-X decline pull then Sync Now push", () => {
     expect(diskStore.get("/tmp/cursor-user/settings.json")?.equals(REMOTE_BODY)).toBe(true);
     const afterPull = await loadAppStorageBaseline(ctx, "acct-test", "cursor-sync-storage");
     expect(afterPull?.remoteChecksums[SYNC_KEY]).toBe(REMOTE_CHK);
+  });
+
+  it("re-pull at the same remote version after keeping local skips the picker", async () => {
+    const ctx = makeContext();
+    await seedBaseline(ctx);
+    fetchConfigsApiMock.mockReset().mockResolvedValue({
+      manifestVersion: 0,
+      manifestCiphertext: null,
+      payload: remotePayload(REMOTE_CHK),
+      updated_at: "2026-01-01T00:00:00.000Z",
+    });
+    showQuickPickMock.mockResolvedValue([]);
+    writeWithoutFollowMock.mockClear();
+
+    const { executePullAppConfigs } = await import("../src/app-configs.js");
+    const vscodeMod = await import("vscode");
+    expect(await executePullAppConfigs(ctx, { trigger: "manual" })).toBe("success");
+    expect(showQuickPickMock).toHaveBeenCalledTimes(1);
+
+    vi.mocked(vscodeMod.window.showInformationMessage).mockClear();
+    expect(await executePullAppConfigs(ctx, { trigger: "manual" })).toBe("success");
+    expect(showQuickPickMock).toHaveBeenCalledTimes(1);
+    expect(vscodeMod.window.showInformationMessage).toHaveBeenCalledWith(
+      expect.stringContaining(`Kept your local ${SYNC_KEY}`),
+      "Review"
+    );
+    const settingsWrites = writeWithoutFollowMock.mock.calls.filter((c) =>
+      String(c[0]).endsWith("settings.json")
+    );
+    expect(settingsWrites).toHaveLength(0);
+  });
+
+  describe("extension list on Cursor Sync storage pull", () => {
+    const EXT_KEY = "cursor-user/extensions.json";
+    const EXT_BODY = Buffer.from(
+      JSON.stringify([
+        { id: "EditorConfig.EditorConfig", version: "0.16.4" },
+        { id: "mechatroner.rainbow-csv", version: "3.12.0" },
+      ])
+    );
+
+    function payloadWithExtensions() {
+      const base = remotePayload(REMOTE_CHK);
+      return {
+        ...base,
+        manifest: {
+          ...base.manifest,
+          files: {
+            ...base.manifest.files,
+            [EXT_KEY]: { checksum: computeChecksum(EXT_BODY), sizeBytes: EXT_BODY.length },
+          },
+        },
+        files: {
+          ...base.files,
+          [EXT_KEY]: { content: EXT_BODY.toString("base64"), encoding: "base64" },
+        },
+      };
+    }
+
+    beforeEach(() => {
+      fetchConfigsApiMock.mockReset().mockResolvedValue({
+        manifestVersion: 0,
+        manifestCiphertext: null,
+        payload: payloadWithExtensions(),
+        updated_at: "2026-01-01T00:00:00.000Z",
+      });
+      getEncryptedR2ObjectMock.mockImplementation(
+        async (_c: unknown, _d: unknown, _u: unknown, _v: unknown, syncKey: string) =>
+          syncKey === EXT_KEY ? EXT_BODY : REMOTE_BODY
+      );
+      showQuickPickMock.mockResolvedValue([]);
+    });
+
+    it("manual pull applies the remote extension list", async () => {
+      const ctx = makeContext();
+      await seedBaseline(ctx);
+      const { executePullAppConfigs } = await import("../src/app-configs.js");
+      expect(await executePullAppConfigs(ctx, { trigger: "manual" })).toBe("success");
+      expect(applySyncedExtensionListMock).toHaveBeenCalledTimes(1);
+      expect(applySyncedExtensionListMock.mock.calls[0]?.[0]).toBe(EXT_BODY.toString("utf-8"));
+    });
+
+    it("scheduled pull does not apply the remote extension list", async () => {
+      const ctx = makeContext();
+      await seedBaseline(ctx);
+      const { executePullAppConfigs } = await import("../src/app-configs.js");
+      await executePullAppConfigs(ctx, { trigger: "scheduled" });
+      expect(applySyncedExtensionListMock).not.toHaveBeenCalled();
+    });
   });
 });
