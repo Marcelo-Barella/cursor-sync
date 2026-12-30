@@ -414,6 +414,10 @@ async function resolvePythonInterpreterForSqlite(): Promise<PythonSqliteInterpre
   return pythonInterpreterResolvePromise;
 }
 
+export function resetPythonSqliteInterpreterCacheForTests(): void {
+  pythonInterpreterResolvePromise = null;
+}
+
 export function isExecFileTimeoutError(error: unknown): boolean {
   if (!error || typeof error !== "object") {
     return false;
@@ -535,11 +539,33 @@ export async function runSqliteQuery(
       execOpts
     );
   } catch (error) {
+    if (isSqlite3ReadonlyOpenError(error)) {
+      return await execFileAsync(
+        "sqlite3",
+        sqlite3CliArgs(["-json", dbPath, sql]),
+        execOpts
+      );
+    }
     if (!isSqlite3UnavailableError(error)) {
       throw error;
     }
     return runPythonSqliteQuery(dbPath, sql, execOpts);
   }
+}
+
+export function isSqlite3ReadonlyOpenError(error: unknown): boolean {
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (code === 14 || code === "14") {
+      return true;
+    }
+    const stderr = (error as { stderr?: unknown }).stderr;
+    if (typeof stderr === "string" && /unable to open database file \(14\)/i.test(stderr)) {
+      return true;
+    }
+  }
+  const msg = error instanceof Error ? error.message : String(error);
+  return /unable to open database file \(14\)/i.test(msg);
 }
 
 export function isSqlite3UnavailableError(error: unknown): boolean {

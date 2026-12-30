@@ -437,6 +437,10 @@ export function sqlite3CliSupportsSafeFlag(): boolean {
   return sqlite3SupportsSafeFlag();
 }
 
+export function resetSqlite3CliSafeFlagCacheForTests(): void {
+  sqlite3SafeFlagSupported = undefined;
+}
+
 export function sqlite3CliArgs(userArgs: readonly string[]): string[] {
   if (sqlite3SupportsSafeFlag()) {
     return ["-safe", ...userArgs];

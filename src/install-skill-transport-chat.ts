@@ -7,9 +7,10 @@ import { resolveExtensionSyncRoots } from "./sync-roots.js";
 export async function executeInstallSkillTransportChat(
   context: vscode.ExtensionContext
 ): Promise<void> {
-  if (nodePlatform() !== "linux") {
+  const platform = nodePlatform();
+  if (platform !== "linux" && platform !== "darwin") {
     await vscode.window.showErrorMessage(
-      "Cursor Sync: The transport-chat skill is currently supported on Linux only."
+      "Cursor Sync: The transport-chat skill is not supported on this platform."
     );
     return;
   }

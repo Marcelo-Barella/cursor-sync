@@ -2,7 +2,12 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type * as vscode from "vscode";
 import { resolveSyncRoots } from "./paths.js";
-import { resolveSyncRootsRealpaths, assertContainedSyncPath } from "./app-config-sync-path-safety.js";
+import { isPathInsideRoot, pathsAreEqual } from "./fs-path-compare.js";
+import {
+  resolveSyncRootsRealpaths,
+  assertContainedSyncPath,
+  realpathNearestExisting,
+} from "./app-config-sync-path-safety.js";
 import type { PullJournal, PullJournalEntry } from "./app-config-pull-journal.js";
 
 export interface JournalValidationResult {
@@ -29,16 +34,17 @@ export async function validatePullJournalForReplay(
     return { ok: false, reason: "invalid journal id" };
   }
   const expectedBackup = expectedBackupDirForJournal(context, journal.id);
-  const backupReal = path.resolve(journal.backupDir);
-  if (backupReal !== path.resolve(expectedBackup)) {
+  const expectedBackupReal = await realpathNearestExisting(expectedBackup);
+  const backupDirReal = await realpathNearestExisting(journal.backupDir);
+  if (!pathsAreEqual(backupDirReal, expectedBackupReal)) {
     return { ok: false, reason: "backupDir does not match configured storage" };
   }
   if (journal.resolvedRoots) {
     const roots = resolveSyncRoots();
     const current = await resolveSyncRootsRealpaths(roots);
     if (
-      path.resolve(journal.resolvedRoots.cursorUser) !== path.resolve(current.cursorUser) ||
-      path.resolve(journal.resolvedRoots.dotCursor) !== path.resolve(current.dotCursor)
+      !pathsAreEqual(journal.resolvedRoots.cursorUser, current.cursorUser) ||
+      !pathsAreEqual(journal.resolvedRoots.dotCursor, current.dotCursor)
     ) {
       return { ok: false, reason: "journal roots do not match current sync roots" };
     }
@@ -48,14 +54,17 @@ export async function validatePullJournalForReplay(
 
   for (const entry of journal.entries) {
     if (path.isAbsolute(entry.backupPath ?? "") && entry.backupPath) {
-      if (!entry.backupPath.startsWith(expectedBackup + path.sep)) {
+      const backupPathReal = await realpathNearestExisting(entry.backupPath);
+      if (!isPathInsideRoot(backupPathReal, expectedBackupReal)) {
         return { ok: false, reason: "absolute backup path outside journal backup dir" };
       }
     }
     if (entry.backupPath) {
       const base = path.basename(entry.backupPath);
       const joined = path.join(expectedBackup, base);
-      if (path.resolve(entry.backupPath) !== path.resolve(joined)) {
+      const backupPathReal = await realpathNearestExisting(entry.backupPath);
+      const joinedReal = await realpathNearestExisting(joined);
+      if (!pathsAreEqual(backupPathReal, joinedReal)) {
         return { ok: false, reason: "backup path escapes journal backup dir" };
       }
       if (!entry.createdByPull) {

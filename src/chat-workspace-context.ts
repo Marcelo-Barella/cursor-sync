@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { resolveExtensionSyncRoots, resolveUserHomeDir } from "./sync-roots.js";
+import { pathsAreEqual } from "./fs-path-compare.js";
 
 export function stateDbPathForWorkspaceStorageId(workspaceStorageId: string): string {
   const { cursorUser } = resolveExtensionSyncRoots();
@@ -53,6 +54,24 @@ export function folderPathFromWorkspaceUri(uri: string): string {
     return decodeURIComponent(parsed.pathname);
   }
   return uri;
+}
+
+async function workspaceFoldersMatch(
+  left: string,
+  right: string
+): Promise<boolean> {
+  const leftResolved = path.resolve(left);
+  const rightResolved = path.resolve(right);
+  if (pathsAreEqual(leftResolved, rightResolved)) {
+    return true;
+  }
+  try {
+    const leftReal = await fs.realpath(leftResolved);
+    const rightReal = await fs.realpath(rightResolved);
+    return pathsAreEqual(leftReal, rightReal);
+  } catch {
+    return false;
+  }
 }
 
 function expandUserFolder(folder: string): string {
@@ -147,7 +166,7 @@ async function scanWorkspaceStorageForId(
     if (folder === undefined) {
       continue;
     }
-    if (path.resolve(folder) === folderFsPath) {
+    if (await workspaceFoldersMatch(folder, folderFsPath)) {
       return ent;
     }
   }

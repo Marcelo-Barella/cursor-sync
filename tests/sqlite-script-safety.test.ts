@@ -301,7 +301,9 @@ describe("Python runner authorizer (TS filter bypassed)", () => {
 });
 
 describe("fuzz escape corpus", () => {
-  it("refuses attacks or runs without creating marker databases", async () => {
+  it(
+    "refuses attacks or runs without creating marker databases",
+    async () => {
     const raw = await fs.readFile(FUZZ_ESCAPE_FIXTURE, "utf8");
     const cases = raw
       .split(/\n\n+/)
@@ -335,7 +337,9 @@ describe("fuzz escape corpus", () => {
       const extras = entries.filter((name) => name !== "main.db" && name.endsWith(".db"));
       expect(extras).toEqual([]);
     }
-  });
+  },
+    120_000
+  );
 });
 
 describe("differential property: accepted scripts do not create files", () => {

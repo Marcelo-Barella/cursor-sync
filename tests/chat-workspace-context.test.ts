@@ -155,6 +155,25 @@ describe("chat-workspace-context", () => {
       expect(ctx!.workspaceIdentifier.id).toBe(storageId);
     });
 
+    it("scans workspaceStorage when folder paths differ by realpath", async () => {
+      const folder = path.join(tempRoot, "realpath-proj");
+      await fs.mkdir(folder, { recursive: true });
+      const storageId = "scan-realpath-1";
+      const wsDir = path.join(cursorUser, "workspaceStorage", storageId);
+      await fs.mkdir(wsDir, { recursive: true });
+      const folderReal = await fs.realpath(folder);
+      await fs.writeFile(
+        path.join(wsDir, "workspace.json"),
+        JSON.stringify({ folder: pathToFileUri(folderReal) }),
+        "utf8"
+      );
+
+      const ctx = await resolveWorkspaceContext({
+        workspaceFolder: folder,
+      });
+      expect(ctx!.workspaceStorageId).toBe(storageId);
+    });
+
     describe("buildChatsKeyToFolderMap", () => {
       it("maps md5(folder) to resolved folder path from workspace.json entries", async () => {
         const folder = path.join(tempRoot, "mapped-repo");

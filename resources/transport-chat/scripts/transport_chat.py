@@ -171,25 +171,20 @@ def backup_global_state() -> Path:
 
 
 def cursor_running() -> bool:
-    try:
-        r = subprocess.run(
-            ["pgrep", "-x", "cursor"],
-            capture_output=True,
-            timeout=5,
-        )
-        if r.returncode == 0:
-            return True
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    try:
-        r = subprocess.run(
-            ["pgrep", "-f", "cursor.AppImage"],
-            capture_output=True,
-            timeout=5,
-        )
-        return r.returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    probes: list[list[str]] = [
+        ["pgrep", "-x", "cursor"],
+        ["pgrep", "-f", "cursor.AppImage"],
+        ["pgrep", "-f", "Cursor.app/Contents/MacOS/Cursor"],
+        ["pgrep", "-f", "/MacOS/Cursor"],
+    ]
+    for cmd in probes:
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=5)
+            if r.returncode == 0:
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return False
 
 
 def run_transport(args: argparse.Namespace) -> None:
