@@ -40,6 +40,7 @@ import {
   expectedBackupDirForJournal,
   validatePullJournalForReplay,
 } from "./app-config-journal-validate.js";
+import { isSameFsPath } from "./os-runtime.js";
 import { registerPullFinalize } from "./app-session-coordination.js";
 import type { AppConfigsRunHandle } from "./app-session-coordination.js";
 import { throwIfAppConfigsAborted } from "./app-session-coordination.js";
@@ -287,7 +288,7 @@ export async function rollbackPullJournal(
         expectedBackupDirForJournal(context, journal.id),
         path.basename(entry.backupPath)
       );
-      if (path.resolve(entry.backupPath) !== path.resolve(backupExpected)) {
+      if (!isSameFsPath(entry.backupPath, backupExpected)) {
         throw new PathVerificationError("backup path outside journal dir");
       }
 
