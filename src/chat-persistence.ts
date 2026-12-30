@@ -12,6 +12,7 @@ import {
 } from "./transcript-bundle.js";
 import { resolveComposerConversationTitle } from "./composer-title.js";
 import { requireWorkspaceContext } from "./chat-workspace-context.js";
+import { readStoreDbSnapshot } from "./chat-store-files.js";
 import {
   filterComposerDataForConversation,
   filterComposerHeadersForConversation,
@@ -456,7 +457,12 @@ export async function buildChatBundle(
     storeInfo = await findStoreDbForConversation(conversationId);
   }
   if (storeInfo) {
-    const raw = await fs.readFile(storeInfo.absolutePath);
+    const { content: raw, warning: storeWarning } = await readStoreDbSnapshot(
+      storeInfo.absolutePath
+    );
+    if (storeWarning) {
+      warnings.push(storeWarning);
+    }
     const checksum = computeArtifactChecksum(raw);
     storeSnapshot = {
       content: raw.toString("base64"),

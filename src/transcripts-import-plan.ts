@@ -15,6 +15,10 @@ import {
 } from "./transcript-bundle.js";
 import { accessPathOutcome } from "./transcripts-sqlite.js";
 import { resolveChatsRoot } from "./transcripts-cursor-paths.js";
+import {
+  storeDbOpenWalBlockedMessage,
+  writeStoreDbReplacing,
+} from "./chat-store-files.js";
 import type {
   DelayedWritebackHandle,
   ExportConversationState,
@@ -331,7 +335,46 @@ export async function applyRestoreOperations(
     }
   }
 
-  const { entries: backupEntries } = await createBackup(context, existingPaths);
+  const storePaths = operations
+    .filter((operation) => operation.kind === "store")
+    .map((operation) => operation.absolutePath);
+  const backupTargets = [...existingPaths];
+  for (const storePath of storePaths) {
+    const walPath = `${storePath}-wal`;
+    try {
+      await fs.access(walPath);
+      backupTargets.push(walPath);
+    } catch {
+      continue;
+    }
+  }
+  const { entries: backupEntries, failedPaths: backupFailedPaths } = await createBackup(
+    context,
+    backupTargets
+  );
+  const walBackupFailures = backupFailedPaths.filter((failedPath) =>
+    failedPath.endsWith("-wal")
+  );
+  if (walBackupFailures.length > 0) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] Transcript import: failed to back up WAL before store.db write: ${walBackupFailures.join(", ")}`
+    );
+    return {
+      ok: false,
+      message:
+        "Transcript import failed: could not back up the existing chat store WAL. Close Cursor and retry.",
+    };
+  }
+
+  for (const storePath of storePaths) {
+    if (!existingPaths.includes(storePath)) {
+      continue;
+    }
+    const blocked = await storeDbOpenWalBlockedMessage(storePath);
+    if (blocked) {
+      return { ok: false, message: blocked };
+    }
+  }
 
   let writtenCount = 0;
 
@@ -339,9 +382,13 @@ export async function applyRestoreOperations(
     const operation = operations[i]!;
     try {
       await fs.mkdir(path.dirname(operation.absolutePath), { recursive: true });
-      const tmpPath = `${operation.absolutePath}.tmp`;
-      await fs.writeFile(tmpPath, operation.content);
-      await fs.rename(tmpPath, operation.absolutePath);
+      if (operation.kind === "store") {
+        await writeStoreDbReplacing(operation.absolutePath, operation.content);
+      } else {
+        const tmpPath = `${operation.absolutePath}.tmp`;
+        await fs.writeFile(tmpPath, operation.content);
+        await fs.rename(tmpPath, operation.absolutePath);
+      }
       writtenCount += 1;
     } catch (error) {
       logger.appendLine(

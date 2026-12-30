@@ -191,6 +191,9 @@ describe("app-r2-storage", () => {
     expect(() => buildScopedObjectKey("users/user-1/", "../other/settings.json")).toThrow(
       'Invalid sync key "../other/settings.json"'
     );
+    expect(() =>
+      buildScopedObjectKey("users/user-1/", "cursor-user\\settings.json")
+    ).toThrow('Invalid sync key "cursor-user\\settings.json"');
   });
 
   it("putR2Object signs PUT under scoped prefix", async () => {

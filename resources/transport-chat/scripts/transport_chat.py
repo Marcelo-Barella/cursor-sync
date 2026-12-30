@@ -25,6 +25,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from cursor_chat_io import (  # noqa: E402
     ACTIVATION_RESULT_PATH,
+    absolute_folder_path,
     build_bundle,
     cursor_config_root,
     discover_conversations,
@@ -51,8 +52,7 @@ class WorkspaceResolved:
 
 
 def folder_to_project_key(folder_fs_path: str) -> str:
-    p = Path(folder_fs_path).expanduser().resolve()
-    return str(p).replace("\\", "/").strip("/").replace("/", "-")
+    return absolute_folder_path(folder_fs_path).replace("\\", "/").strip("/").replace("/", "-")
 
 
 def state_db_path(workspace_storage_id: str) -> Path:
@@ -171,25 +171,19 @@ def backup_global_state() -> Path:
 
 
 def cursor_running() -> bool:
-    try:
-        r = subprocess.run(
-            ["pgrep", "-x", "cursor"],
-            capture_output=True,
-            timeout=5,
-        )
-        if r.returncode == 0:
-            return True
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    try:
-        r = subprocess.run(
-            ["pgrep", "-f", "cursor.AppImage"],
-            capture_output=True,
-            timeout=5,
-        )
-        return r.returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    probes: list[list[str]] = [
+        ["pgrep", "-x", "cursor"],
+        ["pgrep", "-f", "cursor.AppImage"],
+        ["pgrep", "-f", r"/Cursor[^/]*\.app/Contents/MacOS/Cursor"],
+    ]
+    for cmd in probes:
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=5)
+            if r.returncode == 0:
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return False
 
 
 def run_transport(args: argparse.Namespace) -> None:

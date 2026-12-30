@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   execFileAsync,
   execFileWithStdinAsync,
@@ -340,7 +341,8 @@ const SQLITE_PYTHON_EXECUTESCRIPT = [
   "        raise sqlite3.OperationalError('refused unsafe SQL statement')",
   "",
   "conn = sqlite3.connect(db_path, timeout=timeout)",
-  "conn.enable_load_extension(False)",
+  "if hasattr(conn, 'enable_load_extension'):",
+  "    conn.enable_load_extension(False)",
   "conn.set_authorizer(_authorizer)",
   "if hasattr(sqlite3, 'SQLITE_LIMIT_ATTACHED'):",
   "    conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)",
@@ -353,12 +355,25 @@ const SQLITE_PYTHON_EXECUTESCRIPT = [
   "    conn.close()",
 ].join("\n");
 
+const SQLITE_IMMUTABLE_ARG = "immutable";
+
+const SQLITE_PYTHON_BACKUP_SCRIPT = [
+  "import sqlite3, sys, urllib.parse",
+  "uri_path = urllib.parse.quote(sys.argv[1], safe='/')",
+  `source = sqlite3.connect(f'file:{uri_path}?mode=ro', uri=True, timeout=${SQLITE_BUSY_TIMEOUT_MS / 1000})`,
+  "target = sqlite3.connect(sys.argv[2])",
+  "source.backup(target)",
+  "target.close()",
+  "source.close()",
+].join(";");
+
 export const SQLITE_PYTHON_FALLBACK_SCRIPT = [
   "import json, sqlite3, sys, urllib.parse",
   "db_path = sys.argv[1]",
   "sql = sys.argv[2]",
   "uri_path = urllib.parse.quote(db_path, safe='/')",
-  `conn = sqlite3.connect(f'file:{uri_path}?mode=ro', uri=True, timeout=${Math.ceil(SQLITE_SUBPROCESS_TIMEOUT_MS / 1000)})`,
+  `uri_query = 'mode=ro&immutable=1' if sys.argv[3:] == ['${SQLITE_IMMUTABLE_ARG}'] else 'mode=ro'`,
+  `conn = sqlite3.connect(f'file:{uri_path}?{uri_query}', uri=True, timeout=${Math.ceil(SQLITE_SUBPROCESS_TIMEOUT_MS / 1000)})`,
   `conn.execute('PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}')`,
   "conn.row_factory = sqlite3.Row",
   "cur = conn.cursor()",
@@ -369,6 +384,7 @@ export const SQLITE_PYTHON_FALLBACK_SCRIPT = [
 ].join(";");
 export const SQLITE_RETRY_BACKOFF_MS = 1_500;
 export const FILE_ACCESS_TIMEOUT_MS = 12_000;
+export const SQLITE_BUSY_MAX_ATTEMPTS = 3;
 export const SQLITE_PYTHON_PREFER_BYTES = 256 * 1024 * 1024;
 
 type PythonSqliteInterpreter = {
@@ -414,6 +430,10 @@ async function resolvePythonInterpreterForSqlite(): Promise<PythonSqliteInterpre
   return pythonInterpreterResolvePromise;
 }
 
+export function resetPythonSqliteInterpreterCacheForTests(): void {
+  pythonInterpreterResolvePromise = null;
+}
+
 export function isExecFileTimeoutError(error: unknown): boolean {
   if (!error || typeof error !== "object") {
     return false;
@@ -427,6 +447,37 @@ export function isExecFileTimeoutError(error: unknown): boolean {
   }
   const msg = typeof e.message === "string" ? e.message : "";
   return msg.includes("timed out") || msg.includes("ETIMEDOUT");
+}
+
+function sqliteErrorText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!error || typeof error !== "object") {
+    return message;
+  }
+  const stderr = (error as { stderr?: unknown }).stderr;
+  return typeof stderr === "string" ? `${message}\n${stderr}` : message;
+}
+
+export function isSqliteBusyError(error: unknown): boolean {
+  return /database (?:table )?is locked/i.test(sqliteErrorText(error));
+}
+
+export function isSqliteCannotOpenError(error: unknown): boolean {
+  return /unable to open database file/i.test(sqliteErrorText(error));
+}
+
+async function waitForSqliteRetry(attempt: number): Promise<void> {
+  const delay = SQLITE_RETRY_BACKOFF_MS * Math.pow(2, attempt);
+  await new Promise((resolve) => setTimeout(resolve, delay));
+}
+
+export async function sqliteWalHasContent(dbPath: string): Promise<boolean> {
+  try {
+    const stat = await fs.stat(`${dbPath}-wal`);
+    return stat.size > 0;
+  } catch {
+    return false;
+  }
 }
 
 export async function accessPathOutcome(absPath: string): Promise<"exists" | "missing" | "timeout"> {
@@ -479,9 +530,9 @@ export async function querySqliteRowsImpl(
         ? parsed.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
         : [];
     } catch (error) {
-      if (isExecFileTimeoutError(error) && attempt < maxAttempts - 1) {
-        const delay = SQLITE_RETRY_BACKOFF_MS * Math.pow(2, attempt);
-        await new Promise((resolve) => setTimeout(resolve, delay));
+      const retryable = isExecFileTimeoutError(error) || isSqliteBusyError(error);
+      if (retryable && attempt < maxAttempts - 1) {
+        await waitForSqliteRetry(attempt);
         continue;
       }
       throw error;
@@ -511,35 +562,69 @@ async function preferPythonForDbFile(dbPath: string): Promise<boolean> {
 async function runPythonSqliteQuery(
   dbPath: string,
   sql: string,
-  execOpts: { maxBuffer: number; timeout: number }
+  execOpts: { maxBuffer: number; timeout: number },
+  immutable: boolean
 ): Promise<{ stdout: string; stderr: string }> {
   const py = await resolvePythonInterpreterForSqlite();
   const args = [...py.argvPrefix, "-c", SQLITE_PYTHON_FALLBACK_SCRIPT, dbPath, sql];
+  if (immutable) {
+    args.push(SQLITE_IMMUTABLE_ARG);
+  }
   return execFileAsync(py.command, args, execOpts);
 }
 
+/**
+ * Apple's SQLite cannot open a WAL-mode database read-only when -wal/-shm are absent.
+ * immutable=1 ignores the WAL, so it is valid only while there is no WAL content.
+ */
 export async function runSqliteQuery(
   dbPath: string,
-  sql: string
+  sql: string,
+  openMode: "wal-aware" | "immutable" = "wal-aware"
 ): Promise<{ stdout: string; stderr: string }> {
   assertReadOnlySqliteQuery(sql);
   const execOpts = { maxBuffer: 64 * 1024 * 1024, timeout: SQLITE_SUBPROCESS_TIMEOUT_MS };
+  const immutable = openMode === "immutable";
   const cliSafeForRead = sqlite3CliSupportsSafeFlag();
-  if (await preferPythonForDbFile(dbPath) || !cliSafeForRead) {
-    return runPythonSqliteQuery(dbPath, sql, execOpts);
-  }
   try {
-    return await execFileAsync(
-      "sqlite3",
-      sqlite3CliArgs(["-readonly", "-json", dbPath, sql]),
-      execOpts
-    );
+    if (await preferPythonForDbFile(dbPath) || !cliSafeForRead) {
+      return await runPythonSqliteQuery(dbPath, sql, execOpts, immutable);
+    }
+    const busyTimeoutCommand = `.timeout ${SQLITE_BUSY_TIMEOUT_MS}`;
+    const cliTarget = immutable ? `${pathToFileURL(dbPath).href}?immutable=1` : dbPath;
+    try {
+      return await execFileAsync(
+        "sqlite3",
+        sqlite3CliArgs(["-readonly", "-json", "-cmd", busyTimeoutCommand, cliTarget, sql]),
+        execOpts
+      );
+    } catch (error) {
+      if (!isSqlite3UnavailableError(error)) {
+        throw error;
+      }
+      return await runPythonSqliteQuery(dbPath, sql, execOpts, immutable);
+    }
   } catch (error) {
-    if (!isSqlite3UnavailableError(error)) {
+    if (immutable || !isSqliteCannotOpenError(error) || (await sqliteWalHasContent(dbPath))) {
       throw error;
     }
-    return runPythonSqliteQuery(dbPath, sql, execOpts);
+    try {
+      await fs.access(dbPath);
+    } catch {
+      throw error;
+    }
   }
+  const result = await runSqliteQuery(dbPath, sql, "immutable");
+  return (await sqliteWalHasContent(dbPath)) ? runSqliteQuery(dbPath, sql) : result;
+}
+
+export async function backupSqliteDb(sourcePath: string, targetPath: string): Promise<void> {
+  const py = await resolvePythonInterpreterForSqlite();
+  await execFileAsync(
+    py.command,
+    [...py.argvPrefix, "-c", SQLITE_PYTHON_BACKUP_SCRIPT, sourcePath, targetPath],
+    { maxBuffer: 64 * 1024, timeout: SQLITE_SUBPROCESS_TIMEOUT_MS }
+  );
 }
 
 export function isSqlite3UnavailableError(error: unknown): boolean {
@@ -580,7 +665,17 @@ export async function runSqliteScript(dbPath: string, script: string): Promise<v
     dbPath,
     String(timeoutSec),
   ];
-  await execFileWithStdinAsync(py.command, args, sanitized, execOpts);
+  for (let attempt = 0; attempt < SQLITE_BUSY_MAX_ATTEMPTS; attempt++) {
+    try {
+      await execFileWithStdinAsync(py.command, args, sanitized, execOpts);
+      return;
+    } catch (error) {
+      if (!isSqliteBusyError(error) || attempt === SQLITE_BUSY_MAX_ATTEMPTS - 1) {
+        throw error;
+      }
+      await waitForSqliteRetry(attempt);
+    }
+  }
 }
 
 export async function runSqliteCliSafeStdin(

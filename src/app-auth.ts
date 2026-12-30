@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { nodeProcessArgv } from "./os-runtime.js";
 import * as vscode from "vscode";
 import {
@@ -19,6 +19,12 @@ export const APP_SESSION_EXPIRED_STATE_KEY = "cursorSync.appSession.expired";
 const SECRET_STORAGE_TIMEOUT_MS = 2000;
 const LOGOUT_SECRET_STORAGE_TIMEOUT_MS = 10_000;
 export const PENDING_SECRET_CLEAR_KEY = "cursorSync.appSession.pendingSecretClear";
+export const PENDING_SECRET_CLEAR_TOKEN_KEY =
+  "cursorSync.appSession.pendingSecretClearExpectedToken";
+
+function sessionTokenFingerprint(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
 
 class SecretStorageTimeoutError extends Error {
   constructor() {
@@ -202,8 +208,9 @@ export function isAllowedOAuthRedirectScheme(scheme: string): boolean {
 }
 
 export function normalizeAuthCallbackPath(path: string): string {
-  const trimmed = path.replace(/\/+$/, "");
-  return trimmed.length === 0 ? "/auth" : trimmed;
+  const withLeadingSlash = path.startsWith("/") ? path : `/${path}`;
+  const trimmed = withLeadingSlash.replace(/\/+$/, "");
+  return trimmed.length === 0 || trimmed === "/" ? "/auth" : trimmed;
 }
 
 export function isAuthCallbackUri(uri: vscode.Uri, extensionId: string): boolean {
@@ -216,12 +223,24 @@ export function isAuthCallbackUri(uri: vscode.Uri, extensionId: string): boolean
   );
 }
 
+function unwrapQuotedUriString(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed;
+}
+
 export function parseAuthCallbackUriFromString(
   value: string,
   extensionId: string
 ): vscode.Uri | undefined {
   try {
-    const uri = vscode.Uri.parse(value);
+    const uri = vscode.Uri.parse(unwrapQuotedUriString(value));
     if (!isAllowedOAuthRedirectScheme(uri.scheme)) {
       return undefined;
     }
@@ -249,7 +268,8 @@ export function findAuthCallbackUriInArgv(
     if (!arg) {
       continue;
     }
-    if (arg === "--open-url" && i + 1 < argv.length) {
+    const token = unwrapQuotedUriString(arg);
+    if (token === "--open-url" && i + 1 < argv.length) {
       const next = argv[i + 1];
       if (next) {
         const uri = parseAuthCallbackUriFromString(next, extensionId);
@@ -258,16 +278,16 @@ export function findAuthCallbackUriInArgv(
         }
       }
     }
-    if (arg.startsWith("--open-url=")) {
+    if (token.startsWith("--open-url=")) {
       const uri = parseAuthCallbackUriFromString(
-        arg.slice("--open-url=".length),
+        token.slice("--open-url=".length),
         extensionId
       );
       if (uri) {
         return uri;
       }
     }
-    const uri = parseAuthCallbackUriFromString(arg, extensionId);
+    const uri = parseAuthCallbackUriFromString(token, extensionId);
     if (uri) {
       return uri;
     }
@@ -276,7 +296,8 @@ export function findAuthCallbackUriInArgv(
 }
 
 export function formatAuthCallbackUri(uriScheme: string, extensionId: string): string {
-  return `${uriScheme}://${extensionId}/auth`;
+  const scheme = uriScheme.trim().toLowerCase();
+  return `${scheme}://${extensionId}/auth`;
 }
 
 export function formatOAuthRedirectUri(uri: vscode.Uri, extensionId: string): string {
@@ -304,11 +325,14 @@ export function formatOAuthRedirectUri(uri: vscode.Uri, extensionId: string): st
 export async function buildAuthRedirectUri(
   context: vscode.ExtensionContext
 ): Promise<string> {
-  const callbackUri = vscode.Uri.parse(
-    formatAuthCallbackUri(vscode.env.uriScheme, context.extension.id)
-  );
-  const externalUri = await vscode.env.asExternalUri(callbackUri);
-  return formatOAuthRedirectUri(externalUri, context.extension.id);
+  const callback = formatAuthCallbackUri(vscode.env.uriScheme, context.extension.id);
+  const callbackUri = vscode.Uri.parse(callback);
+  try {
+    const externalUri = await vscode.env.asExternalUri(callbackUri);
+    return formatOAuthRedirectUri(externalUri, context.extension.id);
+  } catch {
+    return callback;
+  }
 }
 
 export async function exchangeCodeForSessionToken(
@@ -358,6 +382,9 @@ export async function exchangeCodeForSessionToken(
 export async function getAppSession(
   context: vscode.ExtensionContext
 ): Promise<string | undefined> {
+  if (context.globalState?.get<boolean>(PENDING_SECRET_CLEAR_KEY)) {
+    return inMemoryAppSession;
+  }
   try {
     const secret = await withSecretStorageTimeout(
       context.secrets.get(APP_SESSION_SECRET)
@@ -408,7 +435,6 @@ export async function setAppSession(
     logger.appendLine(
       `[${new Date().toISOString()}] App session: SecretStorage store completed`
     );
-    inMemoryAppSession = undefined;
   } catch (err) {
     const detail =
       err instanceof SecretStorageTimeoutError
@@ -417,6 +443,17 @@ export async function setAppSession(
           ? err.message
           : String(err);
     retainInMemoryAppSession(token, detail);
+    return;
+  }
+  inMemoryAppSession = undefined;
+  try {
+    await clearPendingSecretClearMark(context);
+  } catch (markErr) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] App session: cleared token but pending logout mark failed: ${
+        markErr instanceof Error ? markErr.message : String(markErr)
+      }`
+    );
   }
 }
 
@@ -471,6 +508,10 @@ export async function clearAppSessionForLogout(
         if (err instanceof SecretStorageTimeoutError) {
           inMemoryAppSession = undefined;
           await context.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
+          await context.globalState.update(
+            PENDING_SECRET_CLEAR_TOKEN_KEY,
+            sessionTokenFingerprint(stored)
+          );
           vscode.window.showWarningMessage(
             "Cursor Sync cleared your session locally, but secure storage is still busy. It will retry clearing the saved login on the next start."
           );
@@ -489,11 +530,46 @@ export async function clearAppSessionForLogout(
     }
     inMemoryAppSession = undefined;
     await context.globalState.update(PENDING_SECRET_CLEAR_KEY, undefined);
+    await context.globalState.update(PENDING_SECRET_CLEAR_TOKEN_KEY, undefined);
     await notifyAppSessionCleared(context);
     return true;
   } catch {
     return false;
   }
+}
+
+async function clearPendingSecretClearMark(
+  context: vscode.ExtensionContext
+): Promise<void> {
+  if (!context.globalState?.update) {
+    return;
+  }
+  await context.globalState.update(PENDING_SECRET_CLEAR_KEY, undefined);
+  await context.globalState.update(PENDING_SECRET_CLEAR_TOKEN_KEY, undefined);
+}
+
+async function pendingSecretRetryShouldAbort(
+  context: vscode.ExtensionContext,
+  expectedToken: string | undefined
+): Promise<boolean> {
+  if (!context.globalState.get<boolean>(PENDING_SECRET_CLEAR_KEY)) {
+    return true;
+  }
+  if (!expectedToken) {
+    return false;
+  }
+  try {
+    const current = await withSecretStorageTimeout(
+      context.secrets.get(APP_SESSION_SECRET)
+    );
+    if (current && sessionTokenFingerprint(current) !== expectedToken) {
+      await clearPendingSecretClearMark(context);
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
 }
 
 export async function retryPendingSecretClearOnActivate(
@@ -502,9 +578,16 @@ export async function retryPendingSecretClearOnActivate(
   if (!context.globalState.get<boolean>(PENDING_SECRET_CLEAR_KEY)) {
     return;
   }
+  const expectedToken = context.globalState.get<string>(PENDING_SECRET_CLEAR_TOKEN_KEY);
+  if (await pendingSecretRetryShouldAbort(context, expectedToken)) {
+    return;
+  }
+  if (await pendingSecretRetryShouldAbort(context, expectedToken)) {
+    return;
+  }
   const cleared = await clearAppSession(context);
-  if (cleared) {
-    await context.globalState.update(PENDING_SECRET_CLEAR_KEY, undefined);
+  if (cleared && context.globalState.get<boolean>(PENDING_SECRET_CLEAR_KEY)) {
+    await clearPendingSecretClearMark(context);
   }
 }
 
@@ -563,6 +646,21 @@ async function completeLoginWithCode(
   }
 }
 
+function hydratePendingAuthHandoffFromContext(
+  context: vscode.ExtensionContext
+): void {
+  if (pendingAuthHandoff) {
+    return;
+  }
+  if (!context.globalState?.get) {
+    return;
+  }
+  const persisted = readPersistedAuthHandoff(context);
+  if (persisted) {
+    pendingAuthHandoff = persisted;
+  }
+}
+
 function handleAuthCallbackUri(
   context: vscode.ExtensionContext,
   uri: vscode.Uri
@@ -576,6 +674,7 @@ function handleAuthCallbackUri(
     );
     return;
   }
+  hydratePendingAuthHandoffFromContext(context);
   const stateResult = verifyAndConsumeAuthHandoff(extractAuthStateFromUri(uri));
   if (!stateResult.ok) {
     vscode.window.showErrorMessage(stateResult.message);

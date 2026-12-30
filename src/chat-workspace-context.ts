@@ -119,13 +119,32 @@ export async function scanWorkspaceStorageForFolder(
 ): Promise<string | undefined> {
   const { cursorUser } = resolveExtensionSyncRoots();
   const wsRoot = path.join(cursorUser, "workspaceStorage");
-  return scanWorkspaceStorageForId(wsRoot, path.resolve(folderFsPath));
+  const match = await scanWorkspaceStorageForMatch(wsRoot, path.resolve(folderFsPath));
+  return match?.workspaceStorageId;
 }
 
-async function scanWorkspaceStorageForId(
+interface WorkspaceStorageMatch {
+  workspaceStorageId: string;
+  folderFsPath: string;
+}
+
+async function directoryIdentity(folderFsPath: string): Promise<string | undefined> {
+  try {
+    const stat = await fs.stat(folderFsPath, { bigint: true });
+    return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Prefers the exact path, then the same directory under another spelling (case, Unicode
+ * form or symlink). Returns Cursor's own spelling because the chats key is its md5.
+ */
+async function scanWorkspaceStorageForMatch(
   wsRoot: string,
   folderFsPath: string
-): Promise<string | undefined> {
+): Promise<WorkspaceStorageMatch | undefined> {
   let entries: string[];
   try {
     entries = await fs.readdir(wsRoot);
@@ -133,6 +152,8 @@ async function scanWorkspaceStorageForId(
     return undefined;
   }
 
+  const targetIdentity = await directoryIdentity(folderFsPath);
+  let sameDirectory: WorkspaceStorageMatch | undefined;
   for (const ent of entries) {
     const wj = path.join(wsRoot, ent, "workspace.json");
     try {
@@ -147,11 +168,50 @@ async function scanWorkspaceStorageForId(
     if (folder === undefined) {
       continue;
     }
-    if (path.resolve(folder) === folderFsPath) {
-      return ent;
+    const candidate: WorkspaceStorageMatch = {
+      workspaceStorageId: ent,
+      folderFsPath: path.resolve(folder),
+    };
+    if (candidate.folderFsPath === folderFsPath) {
+      return candidate;
+    }
+    if (sameDirectory || !targetIdentity) {
+      continue;
+    }
+    if ((await directoryIdentity(candidate.folderFsPath)) === targetIdentity) {
+      sameDirectory = candidate;
     }
   }
-  return undefined;
+  return sameDirectory;
+}
+
+async function adoptFolderSpellingFromWorkspaceStorage(
+  workspaceStorageId: string,
+  folderFsPath: string
+): Promise<string> {
+  const { cursorUser } = resolveExtensionSyncRoots();
+  const wj = path.join(
+    cursorUser,
+    "workspaceStorage",
+    workspaceStorageId,
+    "workspace.json"
+  );
+  const cursorFolder = await folderFromWorkspaceJson(wj);
+  if (!cursorFolder) {
+    return folderFsPath;
+  }
+  const resolvedCursor = path.resolve(cursorFolder);
+  if (resolvedCursor === folderFsPath) {
+    return folderFsPath;
+  }
+  const [callerId, cursorId] = await Promise.all([
+    directoryIdentity(folderFsPath),
+    directoryIdentity(resolvedCursor),
+  ]);
+  if (callerId && callerId === cursorId) {
+    return resolvedCursor;
+  }
+  return folderFsPath;
 }
 
 function buildWorkspaceIdentifier(
@@ -200,14 +260,21 @@ export async function resolveWorkspaceContext(
   }
 
   folderFsPath = path.resolve(folderFsPath);
-  const chatsKey = md5FolderKey(folderFsPath);
 
-  if (!workspaceStorageId) {
+  if (workspaceStorageId) {
+    folderFsPath = await adoptFolderSpellingFromWorkspaceStorage(
+      workspaceStorageId,
+      folderFsPath
+    );
+  } else {
     const { cursorUser } = resolveExtensionSyncRoots();
     const wsRoot = path.join(cursorUser, "workspaceStorage");
-    workspaceStorageId = await scanWorkspaceStorageForId(wsRoot, folderFsPath);
+    const match = await scanWorkspaceStorageForMatch(wsRoot, folderFsPath);
+    workspaceStorageId = match?.workspaceStorageId;
+    folderFsPath = match?.folderFsPath ?? folderFsPath;
   }
 
+  const chatsKey = md5FolderKey(folderFsPath);
   const wsId = workspaceStorageId ?? chatsKey;
   return {
     workspaceStorageId: wsId,

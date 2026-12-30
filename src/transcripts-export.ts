@@ -23,6 +23,7 @@ import {
   type TranscriptManifestV2,
 } from "./transcript-bundle.js";
 import { findStoreDbForConversation } from "./transcripts-cursor-paths.js";
+import { readStoreDbSnapshot } from "./chat-store-files.js";
 import { buildSidebarMetadataSnapshot } from "./transcripts-import-sidebar.js";
 import type { ExportConversationCandidate, ProjectInfo } from "./transcripts-discovery.js";
 import { discoverExportConversationCandidates, discoverProjects } from "./transcripts-discovery.js";
@@ -325,7 +326,12 @@ export async function buildExportBundleV2(
     const projectAccumulator = projectAccumulators.get(conversationState.projectKey);
     const storeSnapshot = await findStoreDbForConversation(conversationState.conversationId);
     if (storeSnapshot) {
-      const storeBuffer = await fs.readFile(storeSnapshot.absolutePath);
+      const { content: storeBuffer, warning: storeWarning } = await readStoreDbSnapshot(
+        storeSnapshot.absolutePath
+      );
+      if (storeWarning) {
+        conversationState.warnings.push(storeWarning);
+      }
       const encoded = encodeTranscriptArtifact(storeBuffer, true);
       const storeArtifactKey = bundleArtifactSyncKey(
         conversationState.projectKey,

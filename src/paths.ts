@@ -1,9 +1,10 @@
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as vscode from "vscode";
 import { minimatch } from "minimatch";
 import type { SyncFileEntry } from "./types.js";
+import { filesystemIsCaseInsensitive } from "./fs-path-compare.js";
+import { resolveEffectiveUserHome } from "./os-runtime.js";
 
 export interface SyncRoots {
   cursorUser: string;
@@ -39,22 +40,25 @@ const DENYLIST_GLOBS = ["Cookies*", "*.db", "*.db-journal", "*.db-wal", "*.log"]
 
 const MAX_SYNC_VSIX_BYTES = 50 * 1024 * 1024;
 
-/** Effective user home for ~/.cursor resolution (honors non-empty HOME / USERPROFILE). */
-export function resolveEffectiveUserHome(
-  platform: NodeJS.Platform = process.platform
-): string {
-  if (platform === "win32") {
-    const profile = process.env["USERPROFILE"]?.trim();
-    if (profile) {
-      return profile;
-    }
-  } else {
-    const home = process.env["HOME"]?.trim();
-    if (home) {
-      return home;
-    }
+export { resolveEffectiveUserHome } from "./os-runtime.js";
+
+export {
+  filesystemIsCaseInsensitive,
+  isPathInsideRoot,
+  pathsAreEqual,
+  relativePathInsideRoot,
+} from "./fs-path-compare.js";
+
+function matchSyncGlob(rel: string, glob: string): boolean {
+  return minimatch(rel, glob, { nocase: filesystemIsCaseInsensitive() });
+}
+
+function isSkillsCursorRelativePath(rel: string): boolean {
+  const top = rel.split("/")[0] ?? "";
+  if (filesystemIsCaseInsensitive()) {
+    return top.toLowerCase() === "skills-cursor";
   }
-  return os.homedir();
+  return top === "skills-cursor";
 }
 
 function defaultSyncRoots(platform: NodeJS.Platform): SyncRoots {
@@ -234,16 +238,16 @@ export function isSyncKeyExcludedByConfig(
   if (isDenylisted(rel)) {
     return true;
   }
-  if (prefix === "dot-cursor" && rel.split("/")[0] === "skills-cursor") {
+  if (prefix === "dot-cursor" && isSkillsCursorRelativePath(rel)) {
     return true;
   }
   const globs =
     prefix === "cursor-user" ? enumConfig.cursorUserGlobs : enumConfig.dotCursorGlobs;
-  const matchesInclude = globs.some((g) => minimatch(rel, g));
+  const matchesInclude = globs.some((g) => matchSyncGlob(rel, g));
   if (!matchesInclude) {
     return true;
   }
-  return enumConfig.excludeGlobs.some((g) => minimatch(rel, g));
+  return enumConfig.excludeGlobs.some((g) => matchSyncGlob(rel, g));
 }
 
 /** Symlink paths under sync roots (not returned by enumerateSyncFiles). */
@@ -279,11 +283,11 @@ export async function listSymlinkSyncKeysUnderRoots(
             if (isDenylisted(rel)) {
               continue;
             }
-            if (prefix === "dot-cursor" && rel.split("/")[0] === "skills-cursor") {
+            if (prefix === "dot-cursor" && isSkillsCursorRelativePath(rel)) {
               continue;
             }
-            const matchesInclude = includeGlobs.some((g) => minimatch(rel, g));
-            const matchesExclude = excludeGlobs.some((g) => minimatch(rel, g));
+            const matchesInclude = includeGlobs.some((g) => matchSyncGlob(rel, g));
+            const matchesExclude = excludeGlobs.some((g) => matchSyncGlob(rel, g));
             if (matchesInclude && !matchesExclude) {
               keys.push(`${prefix}/${rel}`);
             }
@@ -382,16 +386,16 @@ async function collectFiles(
       continue;
     }
 
-    if (prefix === "dot-cursor" && rel.split("/")[0] === "skills-cursor") {
+    if (prefix === "dot-cursor" && isSkillsCursorRelativePath(rel)) {
       continue;
     }
 
-    const matchesInclude = includeGlobs.some((g) => minimatch(rel, g));
+    const matchesInclude = includeGlobs.some((g) => matchSyncGlob(rel, g));
     if (!matchesInclude) {
       continue;
     }
 
-    const matchesExclude = excludeGlobs.some((g) => minimatch(rel, g));
+    const matchesExclude = excludeGlobs.some((g) => matchSyncGlob(rel, g));
     if (matchesExclude) {
       continue;
     }
@@ -421,19 +425,33 @@ async function collectFiles(
 function isDenylisted(relativePath: string): boolean {
   const parts = relativePath.split("/");
   const topDir = parts[0];
+  const caseInsensitive = filesystemIsCaseInsensitive();
+  const topDirKey = topDir && caseInsensitive ? topDir.toLowerCase() : topDir;
 
-  if (topDir && DENYLIST_DIRS.includes(topDir)) {
+  if (
+    topDirKey &&
+    DENYLIST_DIRS.some((dir) =>
+      caseInsensitive ? dir.toLowerCase() === topDirKey : dir === topDir
+    )
+  ) {
     return true;
   }
 
   const fileName = parts[parts.length - 1];
-  if (fileName && DENYLIST_FILES.includes(fileName)) {
+  const fileNameKey =
+    fileName && caseInsensitive ? fileName.toLowerCase() : fileName;
+  if (
+    fileNameKey &&
+    DENYLIST_FILES.some((name) =>
+      caseInsensitive ? name.toLowerCase() === fileNameKey : name === fileName
+    )
+  ) {
     return true;
   }
 
   if (fileName) {
     for (const glob of DENYLIST_GLOBS) {
-      if (minimatch(fileName, glob)) {
+      if (minimatch(fileName, glob, { nocase: caseInsensitive })) {
         return true;
       }
     }

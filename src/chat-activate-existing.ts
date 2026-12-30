@@ -15,6 +15,7 @@ import {
   prepareHeadersForImport,
 } from "./chat-import-merge.js";
 import { buildChatBundle, type ChatBundle } from "./chat-persistence.js";
+import { readStoreDbSnapshot } from "./chat-store-files.js";
 import { runPythonDiskImport } from "./chat-transport-scripts.js";
 import { resolveExtensionSyncRoots } from "./sync-roots.js";
 import {
@@ -303,7 +304,11 @@ export async function activateExistingChat(
     const stat = await fs.stat(storeDbPath);
     storeDbExists = stat.isFile();
     if (storeDbExists) {
-      const storeBytes = await fs.readFile(storeDbPath);
+      const { content: storeBytes, warning: storeWarning } = await readStoreDbSnapshot(storeDbPath);
+      if (storeWarning) {
+        await vscode.window.showWarningMessage(storeWarning);
+        return { ok: false, stagedOnly: false };
+      }
       const storeIndex = await decodeStoreDbIndex(storeBytes);
       storeBlobCount = storeIndex.blobCount;
       const meta = storeMetaRecord(storeIndex);

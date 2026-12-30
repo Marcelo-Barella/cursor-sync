@@ -293,6 +293,23 @@ export function nodePlatform(): NodeJS.Platform {
   return process.platform;
 }
 
+export function resolveEffectiveUserHome(
+  platform: NodeJS.Platform = nodePlatform()
+): string {
+  if (platform === "win32") {
+    const profile = process.env["USERPROFILE"]?.trim();
+    if (profile) {
+      return profile;
+    }
+  } else {
+    const home = process.env["HOME"]?.trim();
+    if (home) {
+      return home;
+    }
+  }
+  return os.homedir();
+}
+
 export function isWin32Platform(): boolean {
   return nodePlatform() === "win32";
 }
@@ -418,6 +435,10 @@ function sqlite3SupportsSafeFlag(): boolean {
 
 export function sqlite3CliSupportsSafeFlag(): boolean {
   return sqlite3SupportsSafeFlag();
+}
+
+export function resetSqlite3CliSafeFlagCacheForTests(): void {
+  sqlite3SafeFlagSupported = undefined;
 }
 
 export function sqlite3CliArgs(userArgs: readonly string[]): string[] {

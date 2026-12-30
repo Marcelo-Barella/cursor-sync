@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnsafeSqlScriptError } from "../src/sqlite-script-safety.js";
 import * as osRuntime from "../src/os-runtime.js";
@@ -62,6 +63,26 @@ describe("runSqliteQuery read-only execution", () => {
     await runSqliteQuery(dbPath, "SELECT 1 AS n;");
     expect(execSpy.mock.calls.some((c) => c[0] === "sqlite3")).toBe(false);
     await expect(fs.access(evilPath)).rejects.toThrow();
+  });
+
+  it("reads golden chat template from temp dir when -readonly open fails (macOS sqlite3)", async () => {
+    const templatePath = path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "resources",
+      "golden-chat-store.template.db"
+    );
+  try {
+    await fs.access(templatePath);
+  } catch {
+    return;
+  }
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cursor-sync-ro-golden-"));
+    const dbPath = path.join(dir, "store.db");
+    await fs.copyFile(templatePath, dbPath);
+    const { querySqliteRows } = await import("../src/transcripts-sqlite.js");
+    const rows = await querySqliteRows(dbPath, "PRAGMA user_version;");
+    expect(rows[0]?.user_version).toBe(2);
   });
 
   it("uses Python when sqlite3 is missing (exit-127 style)", async () => {

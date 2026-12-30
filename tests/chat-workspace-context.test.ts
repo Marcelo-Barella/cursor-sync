@@ -155,6 +155,53 @@ describe("chat-workspace-context", () => {
       expect(ctx!.workspaceIdentifier.id).toBe(storageId);
     });
 
+    it.skipIf(process.platform !== "darwin")(
+      "adopts Cursor spelling when stateDbPath is known and folder casing differs",
+      async () => {
+      const folderCanon = path.join(tempRoot, "CaseProj");
+      const folderCaller = path.join(tempRoot, "caseproj");
+      await fs.mkdir(folderCanon, { recursive: true });
+      const storageId = "state-db-case";
+      const wsDir = path.join(cursorUser, "workspaceStorage", storageId);
+      await fs.mkdir(wsDir, { recursive: true });
+      await fs.writeFile(
+        path.join(wsDir, "workspace.json"),
+        JSON.stringify({ folder: pathToFileUri(folderCanon) }),
+        "utf8"
+      );
+      const stateDb = path.join(wsDir, "state.vscdb");
+      await fs.writeFile(stateDb, "", "utf8");
+
+      const ctx = await resolveWorkspaceContext({
+        stateDbPath: stateDb,
+        workspaceFolder: folderCaller,
+      });
+      const resolvedCanon = path.resolve(folderCanon);
+      expect(ctx!.workspaceStorageId).toBe(storageId);
+      expect(ctx!.folderFsPath).toBe(resolvedCanon);
+      expect(ctx!.chatsWorkspaceKey).toBe(md5FolderKey(resolvedCanon));
+      }
+    );
+
+    it("scans workspaceStorage when folder paths differ by realpath", async () => {
+      const folder = path.join(tempRoot, "realpath-proj");
+      await fs.mkdir(folder, { recursive: true });
+      const storageId = "scan-realpath-1";
+      const wsDir = path.join(cursorUser, "workspaceStorage", storageId);
+      await fs.mkdir(wsDir, { recursive: true });
+      const folderReal = await fs.realpath(folder);
+      await fs.writeFile(
+        path.join(wsDir, "workspace.json"),
+        JSON.stringify({ folder: pathToFileUri(folderReal) }),
+        "utf8"
+      );
+
+      const ctx = await resolveWorkspaceContext({
+        workspaceFolder: folder,
+      });
+      expect(ctx!.workspaceStorageId).toBe(storageId);
+    });
+
     describe("buildChatsKeyToFolderMap", () => {
       it("maps md5(folder) to resolved folder path from workspace.json entries", async () => {
         const folder = path.join(tempRoot, "mapped-repo");

@@ -12,5 +12,6 @@ export default defineConfig({
     globals: true,
     setupFiles: ["tests/vitest.setup.ts"],
     dangerouslyIgnoreUnhandledErrors: false,
+    maxWorkers: process.platform === "darwin" ? 1 : undefined,
   },
 });

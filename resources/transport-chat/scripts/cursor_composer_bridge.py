@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from cursor_chat_io_common import (
+    absolute_folder_path,
     activation_dir,
     activation_pending_path,
     activation_result_path,
@@ -67,7 +68,7 @@ def normalize_manifest(raw: dict[str, Any]) -> dict[str, Any]:
     workspace_folder = raw.get("workspaceFolder")
     if not isinstance(workspace_folder, str) or not workspace_folder.strip():
         raise ValueError("manifest.workspaceFolder (absolute path) is required")
-    workspace_folder = str(Path(workspace_folder).expanduser().resolve())
+    workspace_folder = absolute_folder_path(workspace_folder)
 
     open_in_new_tab = raw.get("openInNewTab")
     if open_in_new_tab is None:
