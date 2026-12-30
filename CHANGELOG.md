@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Chat import works in Cursor profiles started with `--user-data-dir`: the bundled Python scripts receive the extension's `User` directory as `CURSOR_USER_DIR` and update that profile's global `state.vscdb`. The "Disk import failed" error now includes the script's failure lines.
+- Chat export keeps the sidebar title and composer `capabilities` instead of replacing the title with the first message and dropping capabilities.
+- Cursor Sync storage pull (manual and Sync Now) applies the synced extension list like Gist pull. With auto-install off, the notification offers **Install**.
+- Sync Now and scheduled sync report a conflict instead of pushing a local file you kept by unchecking it in the pull picker, so the declined remote version is not overwritten silently. An explicit Push still uploads it.
+- A pull with nothing new to apply no longer reopens the overwrite picker for files you already kept local.
+- Shorter passphrase-ready notification.
+
 ## v0.9.0-staging.15
 
 ### Fixed

@@ -172,7 +172,7 @@ Single-conversation chat bundles (`type: chat-persistence`, `schemaVersion: 1`) 
 
 Works with the **transport-chat** skill (`~/.cursor/skills/transport-chat`):
 
-- **Disk** (transcripts, `store.db`, `state.vscdb`) — Python `cursor_chat_io.py` via `src/chat-transport-scripts.ts`; the extension does not merge `state.vscdb` when the skill is installed.
+- **Disk** (transcripts, `store.db`, `state.vscdb`) — Python `cursor_chat_io.py` via `src/chat-transport-scripts.ts`; the extension does not merge `state.vscdb` when the skill is installed. The extension passes its Cursor `User` directory to the scripts as `CURSOR_USER_DIR`, so profiles started with `--user-data-dir` import into that profile's global `state.vscdb`. When running the scripts by hand against such a profile, set `CURSOR_USER_DIR=<user-data-dir>/User`.
 - **IDE** (`composer.createComposer`, `pending.json`, `result.json`) — this extension only.
 
 - **Commands**: **Import Chat Bundle**, **Import Chat Bundle (Activate)**, **Export Chat Bundle**, **Verify Chat Import** (Command Palette).
@@ -181,10 +181,10 @@ Works with the **transport-chat** skill (`~/.cursor/skills/transport-chat`):
 
 ## Extension List Sync
 
-On push, the extension generates an `extensions.json` file listing all installed non-builtin extensions with their IDs and versions. On pull:
+On push, the extension generates an `extensions.json` file listing all installed non-builtin extensions with their IDs and versions. On pull (Gist pull, and Cursor Sync storage manual Pull and Sync Now; scheduled pulls do not change extensions):
 
 - If **Auto-install** is enabled (default): extensions present in the synced list but not installed locally are installed automatically.
-- If **Auto-install** is disabled: a notification lists missing extensions; they are not installed.
+- If **Auto-install** is disabled: a notification lists missing extensions with an **Install** action; nothing is installed unless you pick it.
 - Extensions installed locally but not in the synced list: if **Auto-uninstall** is enabled, they are uninstalled; if disabled, you are prompted to confirm removal.
 
 Extensions are installed at the latest available version; the synced list records versions for reference only.
@@ -212,6 +212,8 @@ Invalid or missing custom API/website URLs fail closed with a clear error (no si
 ## Conflict Resolution
 
 If a file has changed both locally and remotely since the last sync, push or pull is blocked. Run **Cursor Sync: Resolve Conflicts** to decide for each conflicted file: keep local, keep remote, or skip (decide later). The command is enabled only when there are pending conflicts.
+
+With Cursor Sync storage and safe mode on, a file you unchecked in the pull picker is kept local. Sync Now and scheduled sync then report it as a conflict instead of pushing your local copy over the remote version you declined. To keep your version on the remote, run **Push** explicitly. To review the remote version again, run **Pull** and choose **Review** on the "Kept your local" notification. A pull with nothing new to apply does not reopen the picker.
 
 ## Recovery
 
