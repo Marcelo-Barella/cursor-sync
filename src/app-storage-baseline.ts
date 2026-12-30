@@ -184,6 +184,13 @@ async function writeBaselineStore(
   await fs.writeFile(filePath, JSON.stringify(store, null, 2), "utf-8");
 }
 
+export async function listAppStorageBaselineAccountKeys(
+  context: vscode.ExtensionContext
+): Promise<string[]> {
+  const store = await readBaselineStore(context, "", undefined);
+  return Object.keys(store.accounts);
+}
+
 export async function loadAppStorageBaseline(
   context: vscode.ExtensionContext,
   accountKey: string,

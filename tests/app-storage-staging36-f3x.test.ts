@@ -177,13 +177,28 @@ const putConfigsManifestWithRetryMock = vi.hoisted(() => vi.fn());
 const fetchConfigsApiMock = vi.hoisted(() => vi.fn());
 const getEncryptedR2ObjectMock = vi.hoisted(() => vi.fn());
 
-vi.mock("../src/app-auth.js", () => ({ getAppSession: getAppSessionMock }));
+const decryptManifestPayloadMock = vi.hoisted(() => vi.fn());
+
+vi.mock("../src/app-auth.js", () => ({
+  getAppSession: getAppSessionMock,
+  clearAppSession: vi.fn(async () => {
+    getAppSessionMock.mockResolvedValue(undefined);
+    return true;
+  }),
+  clearAppSessionForLogout: vi.fn(async () => {
+    getAppSessionMock.mockResolvedValue(undefined);
+    return true;
+  }),
+  clearPersistedAuthHandoff: vi.fn(async () => {}),
+}));
 vi.mock("../src/config/urls.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/config/urls.js")>();
   return { ...actual, getAppApiUrl: () => "http://localhost:8100" };
 });
 vi.mock("../src/app-session-identity.js", () => ({
-  appStorageAccountKey: () => "acct-test",
+  appStorageAccountKey: (session: string) =>
+    session === "jwt-user-2" ? "acct-user-2" : "acct-test",
+  resolveAppSessionEmail: () => undefined,
 }));
 vi.mock("../src/app-r2-storage.js", () => ({
   getR2StorageCredentials: getR2StorageCredentialsMock,
@@ -217,7 +232,7 @@ vi.mock("../src/e2e/configs-sync.js", async (importOriginal) => {
     ...actual,
     fetchConfigsApi: fetchConfigsApiMock,
     putConfigsManifestWithRetry: putConfigsManifestWithRetryMock,
-    decryptManifestPayload: vi.fn(),
+    decryptManifestPayload: decryptManifestPayloadMock,
   };
 });
 
@@ -292,6 +307,7 @@ describe("staging.36 F3-X decline pull then Sync Now conflict", () => {
     diskStore.clear();
     safeModeRef.value = true;
     showQuickPickMock.mockReset();
+    decryptManifestPayloadMock.mockReset();
     applySyncedExtensionListMock.mockReset().mockResolvedValue(undefined);
     putR2ObjectMock.mockReset().mockResolvedValue(200);
     putEncryptedR2ObjectMock.mockReset().mockResolvedValue(undefined);
@@ -782,6 +798,133 @@ describe("staging.36 F3-X decline pull then Sync Now conflict", () => {
 
     await app.notifyAppStorageConflicts(ctx, [SYNC_KEY], { scheduled: true });
     expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  describe("encrypted storage: decline the only pull candidate around logout and login", () => {
+    async function setupEncryptedRemote(ctx: vscode.ExtensionContext): Promise<void> {
+      await import("../src/app-configs.js");
+      const actualConfigsSync = await vi.importActual<typeof import("../src/e2e/configs-sync.js")>(
+        "../src/e2e/configs-sync.js"
+      );
+      decryptManifestPayloadMock.mockImplementation(actualConfigsSync.decryptManifestPayload);
+      const manifestCiphertext = actualConfigsSync.encryptManifestPayload(
+        Buffer.alloc(32, 2),
+        "user-1",
+        1,
+        remotePayload(REMOTE_CHK) as import("../src/e2e/manifest-payload.js").E2eConfigsManifestPayload
+      );
+      const encryptedResponse = {
+        manifestVersion: 2,
+        manifestCiphertext,
+        payload: null,
+        updated_at: "2026-01-02T00:00:00.000Z",
+      };
+      fetchConfigsApiMock.mockReset().mockResolvedValue(encryptedResponse);
+      const { mockFetchJsonResponse } = await import("./mock-fetch-json.js");
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(mockFetchJsonResponse(encryptedResponse)));
+      await saveAppStorageBaseline(ctx, {
+        schemaVersion: APP_STORAGE_BASELINE_SCHEMA_VERSION,
+        accountKey: "acct-test",
+        destination: "cursor-sync-storage",
+        remoteUpdatedAt: "2026-01-01T00:00:00.000Z",
+        localChecksums: { [SYNC_KEY]: EDITED_CHK },
+        remoteChecksums: { [SYNC_KEY]: EDITED_CHK },
+      });
+    }
+
+    async function logoutThenLogin(ctx: vscode.ExtensionContext, session: string): Promise<void> {
+      const { clearAppSessionArtifactsForLogout } = await import("../src/app-session-state.js");
+      expect(await clearAppSessionArtifactsForLogout(ctx)).toBe(true);
+      const { loadSyncDeclineStore } = await import("../src/app-storage-sync-declines.js");
+      expect(await loadSyncDeclineStore(ctx)).toEqual({});
+      getAppSessionMock.mockResolvedValue(session);
+    }
+
+    it("pull ends up to date, Sync Now after logout and login uploads nothing", async () => {
+      const ctx = makeContext();
+      await setupEncryptedRemote(ctx);
+      await logoutThenLogin(ctx, "jwt");
+
+      showQuickPickMock.mockImplementation(async (items: { label: string; picked?: boolean }[]) => {
+        expect(items.map((i) => [i.label, i.picked])).toEqual([[SYNC_KEY, true]]);
+        return [];
+      });
+      const vscodeMod = await import("vscode");
+      const { executePullAppConfigs, determineAppStorageSyncAction } = await import(
+        "../src/app-configs.js"
+      );
+      expect(await executePullAppConfigs(ctx, { trigger: "manual" })).toBe("success");
+      expect(vscodeMod.window.showInformationMessage).toHaveBeenCalledWith(
+        expect.stringContaining("up to date")
+      );
+      expect(writeWithoutFollowMock).not.toHaveBeenCalled();
+
+      await logoutThenLogin(ctx, "jwt");
+
+      const plan = await determineAppStorageSyncAction(ctx, { trigger: "syncNow" });
+      expect(plan).toEqual({ action: "none" });
+      expect(putEncryptedR2ObjectMock).not.toHaveBeenCalled();
+      expect(putConfigsManifestWithRetryMock).not.toHaveBeenCalled();
+    });
+
+    it("a decline recorded by one user is not visible to another user on the same machine", async () => {
+      const ctx = makeContext();
+      await setupEncryptedRemote(ctx);
+      showQuickPickMock.mockResolvedValue([]);
+      const { executePullAppConfigs } = await import("../src/app-configs.js");
+      expect(await executePullAppConfigs(ctx, { trigger: "manual" })).toBe("success");
+
+      const { loadSyncDeclineStore } = await import("../src/app-storage-sync-declines.js");
+      expect((await loadSyncDeclineStore(ctx))[SYNC_KEY]?.pullOverwriteRemoteChecksum).toBe(
+        REMOTE_CHK
+      );
+
+      await logoutThenLogin(ctx, "jwt-user-2");
+      expect(await loadSyncDeclineStore(ctx)).toEqual({});
+
+      await logoutThenLogin(ctx, "jwt");
+      expect((await loadSyncDeclineStore(ctx))[SYNC_KEY]?.pullOverwriteRemoteChecksum).toBe(
+        REMOTE_CHK
+      );
+    });
+
+    it("legacy declines move to the signed-in account only when it owns the only baseline", async () => {
+      const ctx = makeContext();
+      await setupEncryptedRemote(ctx);
+      await ctx.globalState.update("appStorage.syncDeclines.v2", {
+        [SYNC_KEY]: { pullOverwriteRemoteChecksum: REMOTE_CHK },
+      });
+      const { loadSyncDeclineStore } = await import("../src/app-storage-sync-declines.js");
+
+      getAppSessionMock.mockResolvedValue("jwt-user-2");
+      expect(await loadSyncDeclineStore(ctx)).toEqual({});
+      expect(ctx.globalState.get("appStorage.syncDeclines.v2")).toBeUndefined();
+      getAppSessionMock.mockResolvedValue("jwt");
+      expect(await loadSyncDeclineStore(ctx)).toEqual({});
+
+      const ctx2 = makeContext();
+      await setupEncryptedRemote(ctx2);
+      await ctx2.globalState.update("appStorage.syncDeclines.v2", {
+        [SYNC_KEY]: { pullOverwriteRemoteChecksum: REMOTE_CHK },
+      });
+      expect(await loadSyncDeclineStore(ctx2)).toEqual({
+        [SYNC_KEY]: { pullOverwriteRemoteChecksum: REMOTE_CHK },
+      });
+    });
+
+    it("a locked encrypted remote blocks Sync Now instead of planning a push of every file", async () => {
+      const ctx = makeContext();
+      await setupEncryptedRemote(ctx);
+      const gate = await import("../src/e2e/gate.js");
+      vi.mocked(gate.requireE2eUnlocked).mockResolvedValueOnce({
+        ok: false,
+        kind: "locked",
+        message: "Unlock sync encryption first.",
+      } as Awaited<ReturnType<typeof gate.requireE2eUnlocked>>);
+      const { determineAppStorageSyncAction } = await import("../src/app-configs.js");
+      const plan = await determineAppStorageSyncAction(ctx, { trigger: "syncNow" });
+      expect(plan.action).toBe("blocked");
+    });
   });
 
   describe("extension list on Cursor Sync storage pull", () => {

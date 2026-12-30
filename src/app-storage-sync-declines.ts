@@ -1,6 +1,9 @@
 import type * as vscode from "vscode";
+import { appStorageAccountKey } from "./app-session-identity.js";
+import { getAppApiUrl } from "./config/urls.js";
 
-const STORAGE_KEY = "appStorage.syncDeclines.v2";
+const LEGACY_STORAGE_KEY = "appStorage.syncDeclines.v2";
+const STORAGE_KEY = "appStorage.syncDeclines.v3";
 
 export interface SyncDeclineEntry {
   pullOverwriteRemoteChecksum?: string;
@@ -9,18 +12,60 @@ export interface SyncDeclineEntry {
 }
 
 type DeclineStore = Record<string, SyncDeclineEntry>;
+type AccountDeclineStores = Record<string, DeclineStore>;
+
+async function currentDeclineAccountKey(
+  context: vscode.ExtensionContext
+): Promise<string | undefined> {
+  const { getAppSession } = await import("./app-auth.js");
+  const session = await getAppSession(context);
+  return session ? appStorageAccountKey(session, getAppApiUrl()) : undefined;
+}
+
+async function readAccountStores(
+  context: vscode.ExtensionContext,
+  accountKey: string
+): Promise<AccountDeclineStores> {
+  const stores: AccountDeclineStores = {
+    ...(context.globalState.get<AccountDeclineStores>(STORAGE_KEY) ?? {}),
+  };
+  const legacy = context.globalState.get<DeclineStore>(LEGACY_STORAGE_KEY);
+  if (legacy === undefined) {
+    return stores;
+  }
+  const { listAppStorageBaselineAccountKeys } = await import("./app-storage-baseline.js");
+  const baselineAccounts = await listAppStorageBaselineAccountKeys(context);
+  const attributable =
+    baselineAccounts.length === 1 && baselineAccounts[0] === accountKey;
+  if (attributable && stores[accountKey] === undefined && Object.keys(legacy).length > 0) {
+    stores[accountKey] = legacy;
+  }
+  await context.globalState.update(STORAGE_KEY, stores);
+  await context.globalState.update(LEGACY_STORAGE_KEY, undefined);
+  return stores;
+}
 
 export async function loadSyncDeclineStore(
   context: vscode.ExtensionContext
 ): Promise<DeclineStore> {
-  return (context.globalState.get<DeclineStore>(STORAGE_KEY) ?? {}) as DeclineStore;
+  const accountKey = await currentDeclineAccountKey(context);
+  if (!accountKey) {
+    return {};
+  }
+  const stores = await readAccountStores(context, accountKey);
+  return { ...(stores[accountKey] ?? {}) };
 }
 
 async function writeStore(
   context: vscode.ExtensionContext,
   store: DeclineStore
 ): Promise<void> {
-  await context.globalState.update(STORAGE_KEY, store);
+  const accountKey = await currentDeclineAccountKey(context);
+  if (!accountKey) {
+    return;
+  }
+  const stores = await readAccountStores(context, accountKey);
+  await context.globalState.update(STORAGE_KEY, { ...stores, [accountKey]: store });
 }
 
 function legacyPullOverwriteRemote(entry: SyncDeclineEntry): string | undefined {
