@@ -362,6 +362,29 @@ def import_bundle(
             f"(expected {sorted(SUPPORTED_BUNDLE_SCHEMA_VERSIONS)})"
         )
 
+    global_state_db = global_state_db_path()
+    print(
+        f"State targets: CURSOR_USER_DIR={os.environ.get('CURSOR_USER_DIR', '').strip() or '(unset)'} "
+        f"global={global_state_db} exists={global_state_db.is_file()} "
+        f"workspace={state_db if state_db is not None else '(none)'} "
+        f"exists={state_db.is_file() if state_db is not None else False}",
+        file=sys.stderr,
+    )
+    if not dry_run and bundle.get("sidebarSnapshot"):
+        missing_state_dbs: list[str] = []
+        if state_db is not None and not state_db.is_file():
+            missing_state_dbs.append(f"workspace state.vscdb not found: {state_db}")
+        if sync_global and not global_state_db.is_file():
+            missing_state_dbs.append(f"global state.vscdb not found: {global_state_db}")
+        if missing_state_dbs:
+            print(
+                "error: Cursor state database missing; nothing was written.\n"
+                + "".join(f"  {line}\n" for line in missing_state_dbs)
+                + "  Set CURSOR_USER_DIR to the Cursor User directory (--user-data-dir/User).",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+
     cid = bundle["conversationId"]
     warnings: list[str] = []
     transcripts_written = 0
@@ -484,12 +507,12 @@ def import_bundle(
                     pin_note = " (pinned as most recent)" if pin_recent else ""
                     label = "global" if "globalStorage" in str(db) else "workspace"
                     print(f"Merged composer state into {db} [{label}]{pin_note}")
-            if global_state_db_path() not in merge_targets and not do_sync_global:
+            if global_state_db.resolve() not in merge_targets and not do_sync_global:
                 warnings.append(
                     "Global state.vscdb was not updated (--no-global-state); "
                     "sidebar may not show this chat for this workspace."
                 )
-            elif global_state_db_path() not in merge_targets:
+            elif global_state_db.resolve() not in merge_targets:
                 warnings.append(
                     f"Global state.vscdb not found at {global_state_db_path()}; "
                     "set CURSOR_USER_DIR to the Cursor User directory (--user-data-dir/User)."
@@ -497,7 +520,7 @@ def import_bundle(
     else:
         warnings.append("No sidebarSnapshot in bundle; sidebar merge skipped.")
 
-    global_db = global_state_db_path()
+    global_db = global_state_db.resolve()
     if global_db in merge_targets:
         ws_identifier = ws_ctx.workspace_identifier if ws_ctx is not None else None
         disk_kv = bundle.get("diskKvSnapshot")

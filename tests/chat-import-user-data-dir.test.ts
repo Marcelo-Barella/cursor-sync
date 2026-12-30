@@ -117,6 +117,7 @@ describe("chat import with a separate --user-data-dir", () => {
       bundlePath: "/tmp/fake-bundle.json",
       workspaceFolder: os.tmpdir(),
       extensionPath: repoRoot,
+      log: () => undefined,
     });
 
     const call = spawnCaptureMock.mock.calls[0]?.[0] as { env?: NodeJS.ProcessEnv };
@@ -198,6 +199,124 @@ describe("chat import with a separate --user-data-dir", () => {
     expect(res.stderr).toMatch(/CURSOR_USER_DIR/);
     expect(res.stderr).not.toMatch(/--no-global-state/);
   }, 60_000);
+
+  it("F1: missing global state.vscdb fails before any write and names the path instead of silent verify FAILs", async () => {
+    const layout = await makeUserDataDirLayout();
+    const res = spawnSync(
+      "python3",
+      [
+        cliScript,
+        "import",
+        fixtureBundle,
+        "--workspace-folder",
+        layout.workspaceFolder,
+        "--state-db",
+        layout.workspaceDb,
+      ],
+      { env: baseEnv(layout.home), encoding: "utf-8" }
+    );
+    const defaultGlobal = path.join(layout.home, ".config", "Cursor", "User", "globalStorage", "state.vscdb");
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("State targets: CURSOR_USER_DIR=(unset)");
+    expect(res.stderr).toContain("error: Cursor state database missing; nothing was written.");
+    expect(res.stderr).toContain(`global state.vscdb not found: ${defaultGlobal}`);
+    expect(res.stderr).not.toMatch(/\[FAIL\]/);
+    await expect(fs.stat(path.join(layout.home, ".cursor"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }, 60_000);
+
+  it("F1: missing workspace --state-db fails before any write and names the path", async () => {
+    const layout = await makeUserDataDirLayout();
+    const missingWorkspaceDb = path.join(layout.userDir, "workspaceStorage", "md5-guess", "state.vscdb");
+    const res = spawnSync(
+      "python3",
+      [
+        cliScript,
+        "import",
+        fixtureBundle,
+        "--workspace-folder",
+        layout.workspaceFolder,
+        "--state-db",
+        missingWorkspaceDb,
+      ],
+      { env: { ...baseEnv(layout.home), CURSOR_USER_DIR: layout.userDir }, encoding: "utf-8" }
+    );
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain(`workspace state.vscdb not found: ${missingWorkspaceDb}`);
+    expect(res.stderr).not.toContain("global state.vscdb not found");
+    await expect(fs.stat(path.join(layout.home, ".cursor"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }, 60_000);
+
+  const symlinkIt = process.platform === "win32" ? it.skip : it;
+
+  symlinkIt("F1: a symlinked User directory still writes global cursorDiskKV without a false missing warning", async () => {
+    const layout = await makeUserDataDirLayout();
+    const linkedUserDir = path.join(layout.root, "linked-User");
+    await fs.symlink(layout.userDir, linkedUserDir, "dir");
+    const res = spawnSync(
+      "python3",
+      [
+        cliScript,
+        "import",
+        fixtureBundle,
+        "--workspace-folder",
+        layout.workspaceFolder,
+        "--state-db",
+        path.join(linkedUserDir, "workspaceStorage", "wsid1", "state.vscdb"),
+      ],
+      { env: { ...baseEnv(layout.home), CURSOR_USER_DIR: linkedUserDir }, encoding: "utf-8" }
+    );
+    expect(res.stderr).not.toContain("Global state.vscdb not found");
+    expect(`${res.stdout}\n${res.stderr}`).not.toMatch(/\[FAIL\]/);
+    expect(res.status).toBe(0);
+
+    const py = [
+      "import sqlite3, sys",
+      "c = sqlite3.connect(sys.argv[1])",
+      "print(c.execute('SELECT COUNT(*) FROM cursorDiskKV WHERE key = ?', ('composerData:' + sys.argv[2],)).fetchone()[0])",
+    ].join("\n");
+    const counted = spawnSync(
+      "python3",
+      [
+        "-c",
+        py,
+        path.join(layout.userDir, "globalStorage", "state.vscdb"),
+        FIXTURE_CONVERSATION_ID,
+      ],
+      { encoding: "utf-8" }
+    );
+    expect(counted.stdout.trim()).toBe("1");
+  }, 60_000);
+
+  it("F1: runPythonDiskImport logs the extension version and CURSOR_USER_DIR before spawning", async () => {
+    const userDir = path.join(os.tmpdir(), "cs-udd-version", "ud", "User");
+    const { setActiveExtensionContext } = await import("../src/extension-host-context.js");
+    setActiveExtensionContext({
+      globalStorageUri: {
+        fsPath: path.join(userDir, "globalStorage", "marcelobarella.cursor-sync"),
+      },
+    } as unknown as vscode.ExtensionContext);
+    spawnCaptureMock.mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
+    const lines: string[] = [];
+
+    const { runPythonDiskImport } = await import("../src/chat-transport-scripts.js");
+    const { readExtensionVersion } = await import("../src/sync-debug.js");
+    await runPythonDiskImport({
+      bundlePath: "/tmp/fake-bundle.json",
+      workspaceFolder: os.tmpdir(),
+      extensionPath: repoRoot,
+      log: (line) => lines.push(line),
+    });
+
+    const version = JSON.parse(await fs.readFile(path.join(repoRoot, "package.json"), "utf8"))
+      .version as string;
+    expect(readExtensionVersion()).toBe(version);
+    expect(lines[0]).toContain(`chat_io import: extension ${version} script `);
+    expect(lines[0]).toContain(`CURSOR_USER_DIR=${userDir}`);
+  });
 });
 
 describe("summarizePythonFailureOutput", () => {

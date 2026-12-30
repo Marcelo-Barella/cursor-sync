@@ -8,6 +8,7 @@ import {
 } from "./os-runtime.js";
 import { resolveExtensionSyncRoots } from "./sync-roots.js";
 import { getLogger } from "./diagnostics.js";
+import { readExtensionVersion } from "./sync-debug.js";
 import {
   createBoundedRedactedLineLog,
   redactPythonOutput,
@@ -200,12 +201,18 @@ export async function runPythonDiskImport(
     args.push("--no-pin-recent");
   }
 
+  const env = transportChatPythonEnv();
+  log(
+    redactPythonOutput(
+      `chat_io import: extension ${readExtensionVersion()} script ${scriptPath} CURSOR_USER_DIR=${env.CURSOR_USER_DIR}`
+    )
+  );
   const lineLog = createBoundedRedactedLineLog(log, "chat_io: ");
   const { exitCode, stdout, stderr } = await spawnPython3Capture({
     args,
     command: options.pythonCommand,
     cwd: options.workspaceFolder,
-    env: transportChatPythonEnv(),
+    env,
     log: lineLog.line,
   });
   lineLog.finish();
