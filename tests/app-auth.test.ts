@@ -621,7 +621,7 @@ describe("app-auth session storage", () => {
       expect(tokenExchangeCalls(fetchMock)).toHaveLength(1);
     });
 
-    it("rejects a mismatched state and invalidates the persisted handoff", async () => {
+    it("rejects a mismatched state but keeps persisted handoff for retry", async () => {
       const { fetchMock } = await restartWithPersistedHandoff();
 
       latestUriHandler().handleUri(
@@ -632,12 +632,12 @@ describe("app-auth session storage", () => {
       );
 
       latestUriHandler().handleUri(
-        makeAuthUri("MarceloBarella.cursor-sync", "code=x&state=persisted-state")
+        makeAuthUri("MarceloBarella.cursor-sync", "code=cold-retry&state=persisted-state")
       );
-      expect(showErrorMessageMock).toHaveBeenLastCalledWith(
-        "No login in progress. Start sign-in again."
-      );
-      expect(tokenExchangeCalls(fetchMock)).toHaveLength(0);
+      await vi.waitFor(() => expect(tokenExchangeCalls(fetchMock)).toHaveLength(1));
+      expect(tokenExchangeCalls(fetchMock)[0]?.[1]).toMatchObject({
+        body: JSON.stringify({ code: "cold-retry", redirect_uri: testRedirectUri }),
+      });
     });
 
     it("rejects an expired persisted handoff", async () => {

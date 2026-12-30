@@ -583,13 +583,20 @@ function handleAuthCallbackUri(
     );
     return;
   }
+  const hadInMemoryHandoff = pendingAuthHandoff !== undefined;
   if (!pendingAuthHandoff && context.globalState) {
     pendingAuthHandoff = readPersistedAuthHandoff(context);
   }
+  const rehydratedHandoffFromDisk =
+    !hadInMemoryHandoff && pendingAuthHandoff !== undefined;
   const stateResult = verifyAndConsumeAuthHandoff(extractAuthStateFromUri(uri));
   if (!stateResult.ok) {
     pendingAuthRedirectUriForExchange = undefined;
-    if (context.globalState) {
+    const clearPersistedHandoff =
+      context.globalState &&
+      (!rehydratedHandoffFromDisk ||
+        stateResult.message === "Login state expired. Start sign-in again.");
+    if (clearPersistedHandoff) {
       void clearPersistedAuthHandoff(context);
     }
     vscode.window.showErrorMessage(stateResult.message);
