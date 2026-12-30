@@ -162,6 +162,15 @@ def parse_headers_blob(raw: str | None) -> dict[str, Any]:
     return {"allComposers": []}
 
 
+def item_table_json_unreadable(raw: str | None) -> bool:
+    if not raw or not raw.strip():
+        return False
+    try:
+        return not isinstance(json.loads(raw), dict)
+    except json.JSONDecodeError:
+        return True
+
+
 def composer_id(record: dict[str, Any]) -> str:
     cid = record.get("composerId")
     return cid if isinstance(cid, str) and cid else ""
@@ -1414,6 +1423,21 @@ def merge_state_db(
                 existing_headers = item_table_value_as_text(value)
             if key == "composer.composerData":
                 existing_data = item_table_value_as_text(value)
+
+        unreadable = [
+            key
+            for key, raw in (
+                ("composer.composerHeaders", existing_headers),
+                ("composer.composerData", existing_data),
+            )
+            if item_table_json_unreadable(raw)
+        ]
+        if unreadable:
+            warnings.append(
+                f"{' and '.join(unreadable)} in {db_path} could not be parsed; "
+                "left unchanged so other chats are not dropped."
+            )
+            return False, warnings
 
         headers_payload = headers_payload_for_import(bundle)
         cid = bundle.get("conversationId")

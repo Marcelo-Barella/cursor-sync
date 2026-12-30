@@ -13,6 +13,9 @@ import {
   mergeComposerDataAdditive,
   mergeComposerHeadersChain,
   escapeSqlLiteral,
+  composerStateValueText,
+  unreadableComposerStateKeys,
+  unreadableComposerStateWarning,
 } from "./composer-merge.js";
 import type { TranscriptBundleArtifactEntry } from "./transcript-bundle.js";
 import { summarizeTranscriptForSidebar } from "./transcript-bundle.js";
@@ -427,20 +430,11 @@ export async function applySidebarStateRestoration(
       );
       for (const row of rows) {
         const key = String(row.key ?? "");
-        const value = row.value;
         if (key === "composer.composerHeaders") {
-          if (typeof value === "string") {
-            existingHeadersRaw = value;
-          } else if (value != null && typeof value === "object") {
-            existingHeadersRaw = JSON.stringify(value);
-          }
+          existingHeadersRaw = composerStateValueText(row.value);
         }
         if (key === "composer.composerData") {
-          if (typeof value === "string") {
-            existingDataRaw = value;
-          } else if (value != null && typeof value === "object") {
-            existingDataRaw = JSON.stringify(value);
-          }
+          existingDataRaw = composerStateValueText(row.value);
         }
       }
     } catch (error) {
@@ -449,6 +443,16 @@ export async function applySidebarStateRestoration(
           ? `State DB ${dbPath}: SQLite timed out (database may be locked); merge skipped.`
           : `State DB ${dbPath}: read failed; merge skipped.`
       );
+      outcome.statePartial = true;
+      continue;
+    }
+
+    const unreadable = unreadableComposerStateKeys({
+      "composer.composerHeaders": existingHeadersRaw,
+      ...(agg.dataPayloads.length > 0 ? { "composer.composerData": existingDataRaw } : {}),
+    });
+    if (unreadable.length > 0) {
+      outcome.warnings.push(unreadableComposerStateWarning(dbPath, unreadable));
       outcome.statePartial = true;
       continue;
     }

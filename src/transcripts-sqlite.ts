@@ -369,6 +369,14 @@ const SQLITE_PYTHON_BACKUP_SCRIPT = [
 
 export const SQLITE_PYTHON_FALLBACK_SCRIPT = [
   "import json, sqlite3, sys, urllib.parse",
+  "def _cell(v):",
+  "    if not isinstance(v, (bytes, bytearray, memoryview)):",
+  "        return v",
+  "    b = bytes(v)",
+  "    try:",
+  "        return b.decode('utf-8')",
+  "    except UnicodeDecodeError:",
+  "        return b.hex()",
   "db_path = sys.argv[1]",
   "sql = sys.argv[2]",
   "uri_path = urllib.parse.quote(db_path, safe='/')",
@@ -378,10 +386,10 @@ export const SQLITE_PYTHON_FALLBACK_SCRIPT = [
   "conn.row_factory = sqlite3.Row",
   "cur = conn.cursor()",
   "cur.execute(sql)",
-  "rows = [{k: (bytes(r[k]).hex() if isinstance(r[k], (bytes, bytearray, memoryview)) else r[k]) for k in r.keys()} for r in cur.fetchall()]",
+  "rows = [{k: _cell(r[k]) for k in r.keys()} for r in cur.fetchall()]",
   "print(json.dumps(rows))",
   "conn.close()",
-].join(";");
+].join("\n");
 export const SQLITE_RETRY_BACKOFF_MS = 1_500;
 export const FILE_ACCESS_TIMEOUT_MS = 12_000;
 export const SQLITE_BUSY_MAX_ATTEMPTS = 3;

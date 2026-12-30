@@ -3,11 +3,14 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ChatBundle } from "./chat-persistence.js";
 import {
+  composerStateValueText,
   deriveComposerHeadersPayloadFromSidebarSnapshot,
   escapeSqlLiteral,
   getComposerId,
   mergeComposerDataAdditive,
   mergeComposerHeadersChain,
+  unreadableComposerStateKeys,
+  unreadableComposerStateWarning,
 } from "./composer-merge.js";
 import { cursorDiskKvValueAsText } from "./chat-disk-kv-export.js";
 import {
@@ -568,10 +571,10 @@ export async function repairComposerDataAfterActivation(
     "SELECT value FROM ItemTable WHERE key = 'composer.composerData' LIMIT 1;",
     { retries: 2 }
   );
-  const rowValue = rows[0]?.value;
-  let existingRaw: string | undefined;
-  if (rowValue !== undefined && rowValue !== null) {
-    existingRaw = typeof rowValue === "string" ? rowValue : JSON.stringify(rowValue);
+  const existingRaw = composerStateValueText(rows[0]?.value);
+  const unreadable = unreadableComposerStateKeys({ "composer.composerData": existingRaw });
+  if (unreadable.length > 0) {
+    throw new Error(unreadableComposerStateWarning(dbPath, unreadable));
   }
   let merged: Record<string, unknown>;
   try {
@@ -626,13 +629,20 @@ export async function mergeSidebarIntoStateDb(
   let existingDataRaw: string | undefined;
   for (const row of rows) {
     const key = String(row.key ?? "");
-    const value = row.value;
     if (key === "composer.composerHeaders") {
-      existingHeadersRaw = typeof value === "string" ? value : JSON.stringify(value);
+      existingHeadersRaw = composerStateValueText(row.value);
     }
     if (key === "composer.composerData") {
-      existingDataRaw = typeof value === "string" ? value : JSON.stringify(value);
+      existingDataRaw = composerStateValueText(row.value);
     }
+  }
+  const unreadable = unreadableComposerStateKeys({
+    "composer.composerHeaders": existingHeadersRaw,
+    "composer.composerData": existingDataRaw,
+  });
+  if (unreadable.length > 0) {
+    warnings.push(unreadableComposerStateWarning(dbPath, unreadable));
+    return { merged: false, warnings };
   }
   const mergedHeaders = prepareHeadersForImport(
     existingHeadersRaw,

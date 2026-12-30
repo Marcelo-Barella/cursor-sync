@@ -25,9 +25,12 @@ import {
   storeMetaRecord,
 } from "./chat-partial-state.js";
 import {
+  composerStateValueText,
   escapeSqlLiteral,
   getComposerDisplayName,
   loadComposerNameIndex,
+  unreadableComposerStateKeys,
+  unreadableComposerStateWarning,
 } from "./composer-merge.js";
 import type { WorkspaceIdentifier as MergeWorkspaceIdentifier } from "./chat-import-merge.js";
 import {
@@ -244,19 +247,23 @@ async function ensureSidebarStateForOpen(
   let existingDataStr: string | undefined;
   for (const row of rows) {
     const key = String(row.key ?? "");
-    const value = row.value;
-    const asStr =
-      typeof value === "string"
-        ? value
-        : value != null
-          ? JSON.stringify(value)
-          : undefined;
+    const asStr = composerStateValueText(row.value);
     if (key === "composer.composerHeaders") {
       existingHeadersStr = asStr;
     }
     if (key === "composer.composerData") {
       existingDataStr = asStr;
     }
+  }
+  const unreadable = unreadableComposerStateKeys({
+    "composer.composerHeaders": existingHeadersStr,
+    "composer.composerData": existingDataStr,
+  });
+  if (unreadable.length > 0) {
+    getLogger().appendLine(
+      `[${new Date().toISOString()}] [chat-open] ${unreadableComposerStateWarning(dbPath, unreadable)}`
+    );
+    return false;
   }
 
   const wi = mergeWorkspaceIdentifier(wsCtx.workspaceIdentifier);
