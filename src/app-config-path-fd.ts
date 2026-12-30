@@ -35,7 +35,6 @@ import { constants as fsConstants } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import * as path from "node:path";
 import type { ResolvedSyncRoots } from "./app-config-sync-path-safety.js";
-import { isWin32Platform } from "./os-runtime.js";
 import {
   assertContainedSyncPath,
   isRealpathInsideRoot,
@@ -244,26 +243,6 @@ export async function closeDirChain(chain: OpenDirChain): Promise<void> {
 
 export async function openFileNoFollow(filePath: string, flags: number): Promise<FileHandle> {
   return fs.open(filePath, flags | fsConstants.O_NOFOLLOW);
-}
-
-export async function openFileForInPlaceRestoreWrite(filePath: string): Promise<FileHandle> {
-  if (isWin32Platform()) {
-    return fs.open(filePath, fsConstants.O_RDWR);
-  }
-  return openFileNoFollow(
-    filePath,
-    fsConstants.O_WRONLY | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW
-  );
-}
-
-export async function openFileForRestoreCreate(filePath: string): Promise<FileHandle> {
-  if (isWin32Platform()) {
-    return fs.open(filePath, fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY);
-  }
-  return fs.open(
-    filePath,
-    fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW
-  );
 }
 
 export async function inodeOfHandle(handle: FileHandle): Promise<InodeRef> {

@@ -591,7 +591,6 @@ function handleAuthCallbackUri(
     !hadInMemoryHandoff && pendingAuthHandoff !== undefined;
   const stateResult = verifyAndConsumeAuthHandoff(extractAuthStateFromUri(uri));
   if (!stateResult.ok) {
-    pendingAuthRedirectUriForExchange = undefined;
     const clearPersistedHandoff =
       context.globalState &&
       (!rehydratedHandoffFromDisk ||

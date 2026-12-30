@@ -9,7 +9,6 @@ import { getLogger } from "./diagnostics.js";
 import type { ResolvedSyncRoots } from "./app-config-sync-path-safety.js";
 import {
   assertFinalPathMatchesHandle,
-  assertInodesMatch,
   assertParentDirInodeUnchangedByPath,
   assertPathInodeSnapshotFresh,
   assertRealpathContainedInSyncRoot,
@@ -19,8 +18,6 @@ import {
   inodeOfHandle,
   inodeOfParentDirHandle,
   openFileNoFollow,
-  openFileForInPlaceRestoreWrite,
-  openFileForRestoreCreate,
   ensureVerifiedIntermediateParents,
   openVerifiedDirChain,
   PathVerificationError,
@@ -197,26 +194,26 @@ async function restoreBackedUpFileNoFollow(
       );
     }
 
-    const destHandle =
-      destStat && destStat.isFile()
-        ? await openFileForInPlaceRestoreWrite(entry.absolutePath)
-        : await openFileForRestoreCreate(entry.absolutePath);
+    const parentInode = await inodeOfParentDirHandle(chain);
+    const { tmpPath, handle: tmpHandle } = await writeUniqueTempInVerifiedParent(
+      chain.parentDirPath,
+      chain.snapshot
+    );
     try {
-      if (destStat?.isFile()) {
-        const lastSeg = snapshot.segments[snapshot.segments.length - 1];
-        if (lastSeg) {
-          assertInodesMatch(
-            lastSeg.inode,
-            await inodeOfHandle(destHandle),
-            `Rollback target ${entry.absolutePath}`
-          );
-        }
-        await destHandle.truncate(0);
-      }
-      await destHandle.writeFile(data);
-      await assertRealpathContainedInSyncRoot(entry.absolutePath, entry.syncKey, resolved);
+      await tmpHandle.writeFile(data);
+      await tmpHandle.sync();
     } finally {
-      await destHandle.close();
+      await tmpHandle.close();
+    }
+    try {
+      await assertPathInodeSnapshotFresh(snapshot);
+      await assertParentDirInodeUnchangedByPath(chain.parentDirPath, parentInode);
+      await assertRealpathContainedInSyncRoot(entry.absolutePath, entry.syncKey, resolved);
+      await fs.rename(tmpPath, entry.absolutePath);
+      await assertRealpathContainedInSyncRoot(entry.absolutePath, entry.syncKey, resolved);
+    } catch (err) {
+      await safeUnlinkTemp(tmpPath);
+      throw err;
     }
   } finally {
     await closeDirChain(chain);
