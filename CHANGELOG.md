@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.9.0-staging.17
+
+### Fixed
+
+- Cursor Sync storage with sync encryption: Sync Now decrypts the remote file list before planning, so a file you kept local by unchecking it in the pull picker is no longer pushed over the remote version. Previously the encrypted remote looked empty to the planner, and every local file was uploaded. If sync encryption is locked, Sync Now stops and asks you to unlock it instead of pushing.
+- Kept-local choices for Cursor Sync storage are stored per account. They survive logging out and back in with the same account and are never applied to a different account on the same machine. Existing choices move to the current account when the machine has only that account's sync history; otherwise they are cleared, and the pull picker asks again.
+- Chat activation no longer passes the imported `conversationState` string to `composer.createNew`, which failed with `toBinary is not a function` and left the chat staged until reload. The value stays on disk and is restored after activation.
+- The chat import notification names the chat by its title and says "Imported 1/1 chat".
+
+### Documentation
+
+- README: the extension host takes `PATH` from the login shell, so restart Cursor after installing `sqlite3` or Python or changing `PATH`. There is no setting for the `sqlite3` location.
+
 ## v0.9.0-staging.16
 
 ### Security
