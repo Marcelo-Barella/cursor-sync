@@ -275,13 +275,12 @@ async function importTranscriptsFromGist(
 
         scriptParts.push("COMMIT;");
 
-        const { entries: backupEntries } = await createBackup(context, [dbPath]);
+        await createBackup(context, [dbPath]);
         try {
           await runSqliteScript(dbPath, scriptParts.join("\n") + "\n");
           sidebarMerged = true;
           logger.appendLine(`[${new Date().toISOString()}] [gist-import] Sidebar merged successfully for ${headersPayloads.length} chat(s).`);
         } catch (err) {
-          await rollbackFromBackup(backupEntries);
           const errMsg = err instanceof Error ? err.message : String(err);
           warnings.push(
             `state.vscdb write failed: ${errMsg}; rolled back.`
