@@ -44,6 +44,16 @@ describe("formatDisplayPath", () => {
     const abs = path.join(os.tmpdir(), "format-display-outside", "proj");
     expect(formatDisplayPath(abs, home)).toBe(path.resolve(abs));
   });
+
+  it.runIf(process.platform === "win32")(
+    "matches home prefix case-insensitively on Windows",
+    async () => {
+      const { formatDisplayPath } = await import("../src/chat-workspace-label.js");
+      const home = "C:\\Users\\Docker";
+      const folder = "c:\\users\\docker\\dev\\cursor-sync";
+      expect(formatDisplayPath(folder, home)).toBe("~/dev/cursor-sync");
+    }
+  );
 });
 
 import { md5FolderKey } from "../src/chat-workspace-context.js";

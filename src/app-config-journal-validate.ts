@@ -58,8 +58,8 @@ export async function validatePullJournalForReplay(
     const roots = resolveSyncRoots();
     const current = await resolveSyncRootsRealpaths(roots);
     if (
-      path.resolve(journal.resolvedRoots.cursorUser) !== path.resolve(current.cursorUser) ||
-      path.resolve(journal.resolvedRoots.dotCursor) !== path.resolve(current.dotCursor)
+      !resolvedPathsEqual(journal.resolvedRoots.cursorUser, current.cursorUser) ||
+      !resolvedPathsEqual(journal.resolvedRoots.dotCursor, current.dotCursor)
     ) {
       return { ok: false, reason: "journal roots do not match current sync roots" };
     }
