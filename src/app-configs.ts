@@ -1372,11 +1372,7 @@ async function applyRemoteExtensionListAfterPull(
       );
       return;
     }
-    void applySyncedExtensionList(content.toString("utf-8"), logger).catch((err: unknown) => {
-      logger.appendLine(
-        `[${new Date().toISOString()}] Extension list sync failed: ${err instanceof Error ? err.message : String(err)}`
-      );
-    });
+    await applySyncedExtensionList(content.toString("utf-8"), logger);
   } catch (err) {
     logger.appendLine(
       `[${new Date().toISOString()}] Extension list sync failed: ${err instanceof Error ? err.message : String(err)}`
