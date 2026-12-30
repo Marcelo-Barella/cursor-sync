@@ -326,6 +326,7 @@ describe("darwin logout keychain", () => {
 
     expect(await getAppSession(ctx as never)).toBeUndefined();
     expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBe(true);
+    expect(ctx._state["cursorSync.appSession.pendingSecretClearExpectedToken"]).toBe(token);
     expect(showWarningMessageMock).toHaveBeenCalledWith(
       "Cursor Sync cleared your session locally, but secure storage is still busy. It will retry clearing the saved login on the next start."
     );
@@ -373,5 +374,27 @@ describe("darwin logout keychain", () => {
 
     expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBe(true);
     expect(await getAppSession(ctx as never)).toBe(fresh);
+  });
+
+  it("does not delete a new login when pending secret retry races re-auth", async () => {
+    const {
+      setAppSession,
+      getAppSession,
+      retryPendingSecretClearOnActivate,
+      PENDING_SECRET_CLEAR_KEY,
+      PENDING_SECRET_CLEAR_TOKEN_KEY,
+    } = await import("../src/app-auth.js");
+    const stale = makeJwt({ email: "stale@example.com" });
+    const fresh = makeJwt({ email: "fresh@example.com" });
+    const ctx = makeContext();
+    await ctx.secrets.store(APP_SESSION_SECRET, stale);
+    await ctx.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
+    await ctx.globalState.update(PENDING_SECRET_CLEAR_TOKEN_KEY, stale);
+
+    await setAppSession(ctx as never, fresh);
+    await retryPendingSecretClearOnActivate(ctx as never);
+
+    expect(await getAppSession(ctx as never)).toBe(fresh);
+    expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBeUndefined();
   });
 });

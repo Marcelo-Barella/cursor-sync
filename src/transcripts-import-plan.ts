@@ -335,10 +335,33 @@ export async function applyRestoreOperations(
   const storePaths = operations
     .filter((operation) => operation.kind === "store")
     .map((operation) => operation.absolutePath);
-  const { entries: backupEntries } = await createBackup(context, [
-    ...existingPaths,
-    ...storePaths.map((storePath) => `${storePath}-wal`),
-  ]);
+  const backupTargets = [...existingPaths];
+  for (const storePath of storePaths) {
+    const walPath = `${storePath}-wal`;
+    try {
+      await fs.access(walPath);
+      backupTargets.push(walPath);
+    } catch {
+      continue;
+    }
+  }
+  const { entries: backupEntries, failedPaths: backupFailedPaths } = await createBackup(
+    context,
+    backupTargets
+  );
+  const walBackupFailures = backupFailedPaths.filter((failedPath) =>
+    failedPath.endsWith("-wal")
+  );
+  if (walBackupFailures.length > 0) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] Transcript import: failed to back up WAL before store.db write: ${walBackupFailures.join(", ")}`
+    );
+    return {
+      ok: false,
+      message:
+        "Transcript import failed: could not back up the existing chat store WAL. Close Cursor and retry.",
+    };
+  }
 
   let writtenCount = 0;
 

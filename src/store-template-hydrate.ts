@@ -154,8 +154,10 @@ export async function hydrateGoldenStoreTemplate(options: {
   const warnings: string[] = [];
   await assertTemplateLayout(options.templatePath);
   await fs.mkdir(path.dirname(options.outputPath), { recursive: true });
+  const tmpPath = `${options.outputPath}.hydrate.tmp`;
+  await fs.copyFile(options.templatePath, tmpPath);
   await removeStoreDbSidecars(options.outputPath);
-  await fs.copyFile(options.templatePath, options.outputPath);
+  await fs.rename(tmpPath, options.outputPath);
 
   const messages: ChatMessageEntry[] =
     options.chat.content.length > 0

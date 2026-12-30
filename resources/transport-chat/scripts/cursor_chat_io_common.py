@@ -312,9 +312,37 @@ def read_store_db_bytes(store_path: Path) -> bytes:
 def write_store_db_bytes(store_path: Path, content: bytes) -> None:
     """Replace store.db; a leftover WAL would be replayed over the new file."""
     store_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = store_path.with_name(f"{store_path.name}.tmp")
+    tmp_path.write_bytes(content)
     for suffix in ("-wal", "-shm"):
         Path(f"{store_path}{suffix}").unlink(missing_ok=True)
-    store_path.write_bytes(content)
+    tmp_path.replace(store_path)
+
+
+def adopt_folder_spelling_from_workspace_storage(
+    workspace_storage_id: str, folder_fs_path: str
+) -> str:
+    wj = (
+        cursor_config_root()
+        / "workspaceStorage"
+        / workspace_storage_id
+        / "workspace.json"
+    )
+    if not wj.is_file():
+        return folder_fs_path
+    try:
+        wdata = json.loads(wj.read_text(encoding="utf-8"))
+        folder = wdata.get("folder")
+        if not isinstance(folder, str):
+            return folder_fs_path
+        cursor_folder = absolute_folder_path(folder_path_from_workspace_uri(folder))
+        if cursor_folder == folder_fs_path:
+            return folder_fs_path
+        if is_same_directory(cursor_folder, folder_fs_path):
+            return cursor_folder
+    except (OSError, json.JSONDecodeError):
+        pass
+    return folder_fs_path
 
 
 def resolve_workspace_context(
@@ -348,7 +376,11 @@ def resolve_workspace_context(
 
     folder_fs_path = absolute_folder_path(folder_fs_path)
 
-    if workspace_storage_id is None:
+    if workspace_storage_id is not None:
+        folder_fs_path = adopt_folder_spelling_from_workspace_storage(
+            workspace_storage_id, folder_fs_path
+        )
+    else:
         ws_root = cursor_config_root() / "workspaceStorage"
         same_directory: tuple[str, str] | None = None
         if ws_root.is_dir():

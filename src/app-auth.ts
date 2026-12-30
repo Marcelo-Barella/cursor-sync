@@ -19,6 +19,8 @@ export const APP_SESSION_EXPIRED_STATE_KEY = "cursorSync.appSession.expired";
 const SECRET_STORAGE_TIMEOUT_MS = 2000;
 const LOGOUT_SECRET_STORAGE_TIMEOUT_MS = 10_000;
 export const PENDING_SECRET_CLEAR_KEY = "cursorSync.appSession.pendingSecretClear";
+export const PENDING_SECRET_CLEAR_TOKEN_KEY =
+  "cursorSync.appSession.pendingSecretClearExpectedToken";
 
 class SecretStorageTimeoutError extends Error {
   constructor() {
@@ -429,10 +431,6 @@ export async function setAppSession(
     logger.appendLine(
       `[${new Date().toISOString()}] App session: SecretStorage store completed`
     );
-    if (context.globalState?.update) {
-      await context.globalState.update(PENDING_SECRET_CLEAR_KEY, undefined);
-    }
-    inMemoryAppSession = undefined;
   } catch (err) {
     const detail =
       err instanceof SecretStorageTimeoutError
@@ -441,6 +439,17 @@ export async function setAppSession(
           ? err.message
           : String(err);
     retainInMemoryAppSession(token, detail);
+    return;
+  }
+  inMemoryAppSession = undefined;
+  try {
+    await clearPendingSecretClearMark(context);
+  } catch (markErr) {
+    logger.appendLine(
+      `[${new Date().toISOString()}] App session: cleared token but pending logout mark failed: ${
+        markErr instanceof Error ? markErr.message : String(markErr)
+      }`
+    );
   }
 }
 
@@ -495,6 +504,7 @@ export async function clearAppSessionForLogout(
         if (err instanceof SecretStorageTimeoutError) {
           inMemoryAppSession = undefined;
           await context.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
+          await context.globalState.update(PENDING_SECRET_CLEAR_TOKEN_KEY, stored);
           vscode.window.showWarningMessage(
             "Cursor Sync cleared your session locally, but secure storage is still busy. It will retry clearing the saved login on the next start."
           );
@@ -513,11 +523,46 @@ export async function clearAppSessionForLogout(
     }
     inMemoryAppSession = undefined;
     await context.globalState.update(PENDING_SECRET_CLEAR_KEY, undefined);
+    await context.globalState.update(PENDING_SECRET_CLEAR_TOKEN_KEY, undefined);
     await notifyAppSessionCleared(context);
     return true;
   } catch {
     return false;
   }
+}
+
+async function clearPendingSecretClearMark(
+  context: vscode.ExtensionContext
+): Promise<void> {
+  if (!context.globalState?.update) {
+    return;
+  }
+  await context.globalState.update(PENDING_SECRET_CLEAR_KEY, undefined);
+  await context.globalState.update(PENDING_SECRET_CLEAR_TOKEN_KEY, undefined);
+}
+
+async function pendingSecretRetryShouldAbort(
+  context: vscode.ExtensionContext,
+  expectedToken: string | undefined
+): Promise<boolean> {
+  if (!context.globalState.get<boolean>(PENDING_SECRET_CLEAR_KEY)) {
+    return true;
+  }
+  if (!expectedToken) {
+    return false;
+  }
+  try {
+    const current = await withSecretStorageTimeout(
+      context.secrets.get(APP_SESSION_SECRET)
+    );
+    if (current && current !== expectedToken) {
+      await clearPendingSecretClearMark(context);
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
 }
 
 export async function retryPendingSecretClearOnActivate(
@@ -526,9 +571,16 @@ export async function retryPendingSecretClearOnActivate(
   if (!context.globalState.get<boolean>(PENDING_SECRET_CLEAR_KEY)) {
     return;
   }
+  const expectedToken = context.globalState.get<string>(PENDING_SECRET_CLEAR_TOKEN_KEY);
+  if (await pendingSecretRetryShouldAbort(context, expectedToken)) {
+    return;
+  }
+  if (await pendingSecretRetryShouldAbort(context, expectedToken)) {
+    return;
+  }
   const cleared = await clearAppSession(context);
-  if (cleared) {
-    await context.globalState.update(PENDING_SECRET_CLEAR_KEY, undefined);
+  if (cleared && context.globalState.get<boolean>(PENDING_SECRET_CLEAR_KEY)) {
+    await clearPendingSecretClearMark(context);
   }
 }
 

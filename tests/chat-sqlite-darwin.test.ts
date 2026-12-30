@@ -353,6 +353,49 @@ describe("workspace folder identity", () => {
     );
   });
 
+  it.skipIf(process.platform !== "darwin")(
+    "adopts Cursor spelling when state_db is known and folder casing differs",
+    async () => {
+      const canon = path.join(tmpRoot, "CaseProj");
+      const caller = path.join(tmpRoot, "caseproj");
+      await fs.mkdir(canon, { recursive: true });
+      const storageId = "ws-state-case";
+      await registerWorkspace(storageId, canon);
+      const stateDb = path.join(cursorUser, "workspaceStorage", storageId, "state.vscdb");
+      await fs.writeFile(stateDb, "");
+
+      const { resolveWorkspaceContext, md5FolderKey } = await import(
+        "../src/chat-workspace-context.js"
+      );
+      const ctx = await resolveWorkspaceContext({
+        stateDbPath: stateDb,
+        workspaceFolder: caller,
+      });
+      const resolvedCanon = path.resolve(canon);
+      expect(ctx?.chatsWorkspaceKey).toBe(md5FolderKey(resolvedCanon));
+
+      const { stdout } = await execFileAsync(
+        "python3",
+        [
+          "-c",
+          [
+            "import json, sys",
+            "from pathlib import Path",
+            "sys.path.insert(0, sys.argv[1])",
+            "from cursor_chat_io_common import resolve_workspace_context",
+            "ctx = resolve_workspace_context(Path(sys.argv[2]), sys.argv[3])",
+            "print(json.dumps(ctx.chats_workspace_key if ctx else None))",
+          ].join("\n"),
+          path.join(repoRoot, "resources", "transport-chat", "scripts"),
+          stateDb,
+          caller,
+        ],
+        { env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } }
+      );
+      expect(JSON.parse(stdout)).toBe(ctx?.chatsWorkspaceKey);
+    }
+  );
+
   it("matches case and Unicode variants only when the volume treats them as one folder", async (testContext) => {
     const opened = path.join(tmpRoot, "Caf\u00e9-Repo");
     const variant = path.join(tmpRoot, "cafe\u0301-repo");
