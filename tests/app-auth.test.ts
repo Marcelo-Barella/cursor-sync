@@ -347,75 +347,110 @@ describe("app-auth sign-in URL and state", () => {
     expect(parsed.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 
-  it("verifyAndConsumeAuthHandoff rejects reused state nonce after success", async () => {
-    const { storePendingAuthHandoff, verifyAndConsumeAuthHandoff } = await import(
-      "../src/app-auth.js"
-    );
+  it("consumeAuthHandoffForExchange rejects reused state nonce", async () => {
+    const {
+      storePendingAuthHandoff,
+      verifyAuthHandoff,
+      consumeAuthHandoffForExchange,
+    } = await import("../src/app-auth.js");
     storePendingAuthHandoff(testRedirectUri, "once-state");
-    expect(verifyAndConsumeAuthHandoff("once-state")).toEqual({
+    expect(verifyAuthHandoff("once-state")).toEqual({
       ok: true,
       redirectUri: testRedirectUri,
     });
+    expect(consumeAuthHandoffForExchange("once-state")).toBe(true);
     storePendingAuthHandoff(testRedirectUri, "once-state");
-    expect(verifyAndConsumeAuthHandoff("once-state")).toEqual({
+    expect(verifyAuthHandoff("once-state")).toEqual({
       ok: false,
       message: "No login in progress. Start sign-in again.",
     });
   });
 
-  it("verifyAndConsumeAuthHandoff accepts a matching nonce once", async () => {
-    const { storePendingAuthHandoff, verifyAndConsumeAuthHandoff } = await import(
-      "../src/app-auth.js"
-    );
+  it("verifyAuthHandoff accepts a matching nonce until consumed", async () => {
+    const {
+      storePendingAuthHandoff,
+      verifyAuthHandoff,
+      consumeAuthHandoffForExchange,
+    } = await import("../src/app-auth.js");
     const now = 1_700_000_000_000;
     storePendingAuthHandoff(testRedirectUri, "expected-state", now);
-    expect(verifyAndConsumeAuthHandoff("expected-state", now + 1000)).toEqual({
+    expect(verifyAuthHandoff("expected-state", now + 1000)).toEqual({
       ok: true,
       redirectUri: testRedirectUri,
     });
-    expect(verifyAndConsumeAuthHandoff("expected-state", now + 2000)).toEqual({
+    expect(consumeAuthHandoffForExchange("expected-state")).toBe(true);
+    expect(verifyAuthHandoff("expected-state", now + 2000)).toEqual({
       ok: false,
       message: "No login in progress. Start sign-in again.",
     });
   });
 
-  it("verifyAndConsumeAuthHandoff rejects missing state", async () => {
-    const { storePendingAuthHandoff, verifyAndConsumeAuthHandoff } = await import(
-      "../src/app-auth.js"
-    );
+  it("verifyAuthHandoff rejects missing state", async () => {
+    const { storePendingAuthHandoff, verifyAuthHandoff } = await import("../src/app-auth.js");
     storePendingAuthHandoff(testRedirectUri, "expected-state");
-    expect(verifyAndConsumeAuthHandoff(undefined)).toEqual({
+    expect(verifyAuthHandoff(undefined)).toEqual({
       ok: false,
       message: "Login callback did not include state.",
     });
   });
 
-  it("verifyAndConsumeAuthHandoff rejects mismatched state", async () => {
-    const { storePendingAuthHandoff, verifyAndConsumeAuthHandoff } = await import(
-      "../src/app-auth.js"
-    );
+  it("verifyAuthHandoff rejects mismatched state", async () => {
+    const { storePendingAuthHandoff, verifyAuthHandoff } = await import("../src/app-auth.js");
     storePendingAuthHandoff(testRedirectUri, "expected-state");
-    expect(verifyAndConsumeAuthHandoff("other-state")).toEqual({
+    expect(verifyAuthHandoff("other-state")).toEqual({
       ok: false,
       message: "Login state did not match. Start sign-in again.",
     });
-    expect(verifyAndConsumeAuthHandoff("expected-state")).toEqual({
+    expect(verifyAuthHandoff("expected-state")).toEqual({
       ok: true,
       redirectUri: testRedirectUri,
     });
   });
 
-  it("verifyAndConsumeAuthHandoff rejects expired state", async () => {
-    const { storePendingAuthHandoff, verifyAndConsumeAuthHandoff, AUTH_STATE_TTL_MS } =
-      await import("../src/app-auth.js");
+  it("verifyAuthHandoff rejects expired state", async () => {
+    const { storePendingAuthHandoff, verifyAuthHandoff, AUTH_STATE_TTL_MS } = await import(
+      "../src/app-auth.js"
+    );
     const now = 1_700_000_000_000;
     storePendingAuthHandoff(testRedirectUri, "expected-state", now);
-    expect(
-      verifyAndConsumeAuthHandoff("expected-state", now + AUTH_STATE_TTL_MS + 1)
-    ).toEqual({
+    expect(verifyAuthHandoff("expected-state", now + AUTH_STATE_TTL_MS + 1)).toEqual({
       ok: false,
       message: "Login state expired. Start sign-in again.",
     });
+  });
+
+  it("handleAuthCallbackUri allows retry after callback missing code", async () => {
+    const { storePendingAuthHandoff, registerAppAuthUriHandler, consumePendingAuthCallback } =
+      await import("../src/app-auth.js");
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ token: "jwt-after-missing-code" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    storePendingAuthHandoff(testRedirectUri, "expected-state");
+    const ctx = {
+      extension: { id: "MarceloBarella.cursor-sync" },
+      subscriptions: [] as unknown[],
+    };
+    registerAppAuthUriHandler(ctx as never);
+    consumePendingAuthCallback(ctx as never);
+
+    latestUriHandler().handleUri(
+      makeAuthUri("MarceloBarella.cursor-sync", "state=expected-state")
+    );
+    expect(showErrorMessageMock).toHaveBeenCalledWith(
+      "Login callback did not include a code."
+    );
+
+    latestUriHandler().handleUri(
+      makeAuthUri("MarceloBarella.cursor-sync", "code=good-code&state=expected-state")
+    );
+    await vi.waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/auth/token"))
+      ).toHaveLength(1)
+    );
+    vi.unstubAllGlobals();
   });
 
   it("formatAuthCallbackUri uses host uriScheme (vscode vs cursor)", async () => {

@@ -146,7 +146,7 @@ export type AuthStateVerificationResult =
   | { ok: true; redirectUri: string }
   | { ok: false; message: string };
 
-export function verifyAndConsumeAuthHandoff(
+export function verifyAuthHandoff(
   receivedState: string | undefined,
   nowMs = Date.now()
 ): AuthStateVerificationResult {
@@ -173,9 +173,37 @@ export function verifyAndConsumeAuthHandoff(
     return { ok: false, message: "Login state did not match. Start sign-in again." };
   }
 
-  pendingAuthHandoff = undefined;
-  consumedAuthStateNonces.add(pending.nonce);
   return { ok: true, redirectUri: pending.redirectUri };
+}
+
+/** Consumes handoff for token exchange; call only after a matching state and auth code are present. */
+export function consumeAuthHandoffForExchange(expectedNonce: string): boolean {
+  const nonce = expectedNonce.trim();
+  if (consumedAuthStateNonces.has(nonce)) {
+    return false;
+  }
+  const pending = pendingAuthHandoff;
+  if (!pending || pending.nonce !== nonce) {
+    return false;
+  }
+  consumedAuthStateNonces.add(nonce);
+  pendingAuthHandoff = undefined;
+  return true;
+}
+
+/** @deprecated Prefer verifyAuthHandoff plus consumeAuthHandoffForExchange when a code is present. */
+export function verifyAndConsumeAuthHandoff(
+  receivedState: string | undefined,
+  nowMs = Date.now()
+): AuthStateVerificationResult {
+  const result = verifyAuthHandoff(receivedState, nowMs);
+  if (!result.ok || !receivedState) {
+    return result;
+  }
+  if (!consumeAuthHandoffForExchange(receivedState)) {
+    return { ok: false, message: "No login in progress. Start sign-in again." };
+  }
+  return result;
 }
 
 export function buildSignInUrl(
@@ -593,7 +621,8 @@ async function handleAuthCallbackUri(
   if (!pendingAuthHandoff && context.globalState) {
     pendingAuthHandoff = readPersistedAuthHandoff(context);
   }
-  const stateResult = verifyAndConsumeAuthHandoff(extractAuthStateFromUri(uri));
+  const receivedState = extractAuthStateFromUri(uri);
+  const stateResult = verifyAuthHandoff(receivedState);
   if (!stateResult.ok) {
     if (
       context.globalState &&
@@ -607,6 +636,10 @@ async function handleAuthCallbackUri(
   const code = extractAuthCodeFromUri(uri);
   if (!code) {
     vscode.window.showErrorMessage("Login callback did not include a code.");
+    return;
+  }
+  if (!receivedState || !consumeAuthHandoffForExchange(receivedState)) {
+    vscode.window.showErrorMessage("No login in progress. Start sign-in again.");
     return;
   }
   pendingAuthRedirectUriForExchange = stateResult.redirectUri;
