@@ -354,9 +354,8 @@ export async function clearLocalUnlockForLogout(
     }
   }
   await context.globalState.update("cursorSync.e2e.dekVersions", undefined);
-  await context.globalState.update("cursorSync.e2e.lastUserId", undefined);
   invalidateE2eGateSnapshot();
-  await invalidateKeysGateCache(context);
+  await invalidateKeysGateCache();
 }
 
 export async function lockLocalDek(context: vscode.ExtensionContext): Promise<void> {

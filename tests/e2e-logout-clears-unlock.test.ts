@@ -157,8 +157,10 @@ describe("F6: logout clears encrypted sync unlock state", () => {
     expect(showInformationMessageMock).toHaveBeenCalledWith("Logged out of Cursor Sync storage.");
 
     expect(ctx._secretsStore.has(dekSecretKey("user-1", 1))).toBe(false);
-    expect(ctx._state["cursorSync.e2e.lastUserId"]).toBeUndefined();
+    expect(ctx._state["cursorSync.e2e.lastUserId"]).toBe("user-1");
     expect(ctx._state["cursorSync.e2e.dekVersions"]).toBeUndefined();
+    expect(await gate.gistPlaintextAllowedWithoutAppSession(ctx as never)).toBe(false);
+    expect((await gate.requireE2eUnlocked(ctx as never, { gistSync: true })).ok).toBe(false);
 
     await setAppSession(ctx as never, token);
     const afterLogin = await gate.resolveE2eGateSnapshot(ctx as never);
