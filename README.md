@@ -172,7 +172,8 @@ Single-conversation chat bundles (`type: chat-persistence`, `schemaVersion: 1`) 
 
 Works with the **transport-chat** skill (`~/.cursor/skills/transport-chat`):
 
-- **Disk** (transcripts, `store.db`, `state.vscdb`) — Python `cursor_chat_io.py` via `src/chat-transport-scripts.ts`; the extension does not merge `state.vscdb` when the skill is installed. The extension passes its Cursor `User` directory to the scripts as `CURSOR_USER_DIR`, so profiles started with `--user-data-dir` import into that profile's global `state.vscdb`. When running the scripts by hand against such a profile, set `CURSOR_USER_DIR=<user-data-dir>/User`.
+- **Disk** (transcripts, `store.db`, `state.vscdb`) — Python `cursor_chat_io.py` via `src/chat-transport-scripts.ts`; the extension does not merge `state.vscdb` when the skill is installed. The extension passes its Cursor `User` directory to the scripts as `CURSOR_USER_DIR`, so profiles started with `--user-data-dir` import into that profile's global `state.vscdb`. When running the scripts by hand against such a profile, set `CURSOR_USER_DIR=<user-data-dir>/User`. When a script fails, the **Cursor Sync** output channel shows its exit code and stderr (or its failure lines when stderr is empty), with your home directory shortened to `~`, tokens and passwords masked, and output capped at 60 lines.
+- **Without the `sqlite3` CLI**: chat database reads fall back to Python's `sqlite3` module and return the same values as the CLI, including `BLOB`-typed `composer.composerHeaders` and `composer.composerData` rows. If either value cannot be parsed, import leaves it unchanged and reports a warning instead of replacing it, so other chats in the sidebar are not lost.
 - **IDE** (`composer.createComposer`, `pending.json`, `result.json`) — this extension only.
 
 - **Commands**: **Import Chat Bundle**, **Import Chat Bundle (Activate)**, **Export Chat Bundle**, **Verify Chat Import** (Command Palette).
@@ -213,7 +214,11 @@ Invalid or missing custom API/website URLs fail closed with a clear error (no si
 
 If a file has changed both locally and remotely since the last sync, push or pull is blocked. Run **Cursor Sync: Resolve Conflicts** to decide for each conflicted file: keep local, keep remote, or skip (decide later). The command is enabled only when there are pending conflicts.
 
-With Cursor Sync storage and safe mode on, a file you unchecked in the pull picker is kept local. Sync Now and scheduled sync then report it as a conflict instead of pushing your local copy over the remote version you declined. To keep your version on the remote, run **Push** explicitly. To review the remote version again, run **Pull** and choose **Review** on the "Kept your local" notification. A pull with nothing new to apply does not reopen the picker.
+With Cursor Sync storage and safe mode on, a file you unchecked in the pull picker is kept local. Sync Now and scheduled sync then report it as a conflict instead of pushing your local copy over the remote version you declined. The conflict notification offers **Review Pull** (reopens the pull picker for those files) and **Push Local** (asks for confirmation, then uploads your version over the remote one). An explicit **Push** also uploads it. To review the remote version again, run **Pull** and choose **Review** on the "Kept your local" notification. A pull with nothing new to apply does not reopen the picker.
+
+With a GitHub Gist, a file whose remote copy changed and that you unchecked in the pull picker (or every changed file, if you dismiss the picker) is also kept local. Sync Now and scheduled sync leave it alone while it is unchanged. If you edit it before the next pull, Sync Now and scheduled sync report a conflict instead of pushing it over the remote version you declined, and **Resolve Conflicts** lists it. Taking the remote file on a later pull, pushing, or a newer remote version clears this state.
+
+Scheduled sync shows a conflict notification once per set of conflicting files, not on every interval. It shows again after a sync without conflicts.
 
 ## Recovery
 

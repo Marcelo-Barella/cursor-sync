@@ -10,6 +10,12 @@
 - Sync Now and scheduled sync report a conflict instead of pushing a local file you kept by unchecking it in the pull picker, so the declined remote version is not overwritten silently. An explicit Push still uploads it.
 - A pull with nothing new to apply no longer reopens the overwrite picker for files you already kept local.
 - Shorter passphrase-ready notification.
+- Chat import without the `sqlite3` CLI: the Python fallback returns `BLOB`-typed `composer.composerHeaders` and `composer.composerData` as text like the CLI, so import merges into them instead of replacing them and dropping other chats from the sidebar.
+- Chat import leaves `composer.composerHeaders` and `composer.composerData` unchanged and reports a warning when either cannot be parsed, instead of overwriting them.
+- Failed transport-chat script runs log their exit code and redacted, size-limited stderr in the Cursor Sync output channel.
+- The Cursor Sync storage conflict notification offers **Review Pull** and **Push Local** (with confirmation). Choosing **Review** on the "Kept your local" notification no longer clears the kept-local state before the pull picker is answered.
+- Gist: a file you kept local in the pull picker is no longer pushed over the declined remote version by Sync Now or scheduled sync after you edit it, and is no longer overwritten by a picker-less Sync Now pull when you uncheck every file. Sync Now conflicts now populate **Resolve Conflicts**.
+- Scheduled sync shows a conflict notification once per set of conflicting files instead of on every interval.
 
 ## v0.9.0-staging.15
 
