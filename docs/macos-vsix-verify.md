@@ -1,7 +1,7 @@
 # macOS VSIX packaging and verification
 
 Branch: `cursor/macos-platform-parity-b0aa`  
-Date: 2026-12-29 (Cloud Agent VM, darwin)
+Date: 2026-12-30 (Cloud Agent VM, darwin; rebuilt after `f985c19`)
 
 ## Preconditions
 
@@ -27,7 +27,7 @@ npm run build && vsce package --no-dependencies
 
 - **Exit code:** 0
 - **VSIX path:** `/Users/lume/agent/repos/cursor-sync/cursor-sync-0.9.0-staging.14.vsix`
-- **Size:** 329.86 KB (21 files)
+- **Size:** ~332 KB (21 files)
 - **Version:** `0.9.0-staging.14` (publisher `MarceloBarella`)
 - **Note:** `vsce` warned `LICENSE, LICENSE.md, or LICENSE.txt not found` (existing repo state).
 
