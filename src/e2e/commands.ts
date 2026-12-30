@@ -46,6 +46,8 @@ import { getAppSession } from "../app-auth.js";
 import { markMigrationPending } from "./migration.js";
 import { refreshSidebar } from "../sidebar/index.js";
 
+export const SYNC_ENCRYPTION_READY_MESSAGE = "Encryption ready. Next push encrypts.";
+
 function keysApiUserMessage(err: unknown): string {
   if (err instanceof KeysApiError) {
     return err.message;
@@ -257,7 +259,7 @@ export async function runCreatePassphraseFlow(context: vscode.ExtensionContext):
   await markMigrationPending(context);
   await refreshE2eGateAfterCryptoChange(context, { refreshKeys: true });
   refreshSidebar();
-  vscode.window.showInformationMessage("Sync encryption is ready. Your next push will encrypt existing data.");
+  vscode.window.showInformationMessage(SYNC_ENCRYPTION_READY_MESSAGE);
   return true;
 }
 
