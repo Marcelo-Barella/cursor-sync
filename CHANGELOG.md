@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS: chat databases can be read when Cursor is closed. Apple's SQLite refused to open them read-only, which broke chat export, import verification, and store hydration.
+- macOS: chat database writes work with the system Python (`/usr/bin/python3`).
+- Chat reads and writes wait for and retry a locked `state.vscdb` instead of failing at once.
+- A failed sidebar merge no longer copies a backup over a `state.vscdb` that Cursor has open, which could corrupt it.
+- Chat export includes messages that are still only in the `store.db` write-ahead log.
+- Importing over an existing chat removes its old write-ahead log, which could bring the previous chat back.
+- Chat import finds the Cursor workspace when the folder path differs by letter case, Unicode form, or symlink.
+
 ## v0.9.0-staging.14
 
 ### Fixed
