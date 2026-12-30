@@ -1,8 +1,8 @@
-import * as path from "node:path";
 import { nodePlatform } from "./os-runtime.js";
 import type * as vscode from "vscode";
 import { getActiveExtensionContext } from "./extension-host-context.js";
 import { resolveSyncRoots, type SyncRoots } from "./paths.js";
+import { resolveEffectiveUserHome } from "./os-runtime.js";
 
 export function resolveExtensionSyncRoots(
   context?: vscode.ExtensionContext
@@ -11,6 +11,6 @@ export function resolveExtensionSyncRoots(
   return resolveSyncRoots(nodePlatform(), ctx);
 }
 
-export function resolveUserHomeDir(context?: vscode.ExtensionContext): string {
-  return path.dirname(resolveExtensionSyncRoots(context).dotCursor);
+export function resolveUserHomeDir(_context?: vscode.ExtensionContext): string {
+  return resolveEffectiveUserHome(nodePlatform());
 }

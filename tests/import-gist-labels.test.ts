@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -26,11 +26,21 @@ vi.mock("../src/transcripts.js", () => ({
 
 describe("import gist workspace picker labels", () => {
   let tmpRoot: string;
+  const originalHome = process.env.HOME;
 
   beforeEach(async () => {
     vi.clearAllMocks();
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "import-gist-labels-"));
+    process.env.HOME = tmpRoot;
     vi.resetModules();
+  });
+
+  afterEach(() => {
+    if (originalHome === undefined) {
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = originalHome;
+    }
   });
 
   it("promptForTargetWorkspace uses workspaceQuickPickLabel", async () => {

@@ -38,8 +38,10 @@ import type { ResolvedSyncRoots } from "./app-config-sync-path-safety.js";
 import {
   assertContainedSyncPath,
   isRealpathInsideRoot,
+  realpathNearestExisting,
   syncRootRealForKey,
 } from "./app-config-sync-path-safety.js";
+import { relativePathInsideRoot } from "./fs-path-compare.js";
 
 export interface InodeRef {
   dev: number;
@@ -79,8 +81,8 @@ export async function capturePathInodeSnapshot(
     throw new PathVerificationError(`Unsupported sync key: ${syncKey}`);
   }
   const normalized = path.resolve(absolutePath);
-  const relative = path.relative(path.resolve(rootInfo.rootPath), normalized);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+  const relative = relativePathInsideRoot(path.resolve(rootInfo.rootPath), normalized);
+  if (relative === undefined) {
     throw new PathVerificationError(`Refusing path outside sync root: ${absolutePath}`);
   }
   const segments: PathInodeSnapshot["segments"] = [];
@@ -137,8 +139,8 @@ export async function ensureVerifiedIntermediateParents(
   const normalized = path.resolve(absolutePath);
   const parentDirPath = path.dirname(normalized);
   const rootResolved = path.resolve(rootInfo.rootPath);
-  const relative = path.relative(rootResolved, parentDirPath);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+  const relative = relativePathInsideRoot(rootResolved, parentDirPath);
+  if (relative === undefined) {
     throw new PathVerificationError(`Refusing path outside sync root: ${absolutePath}`);
   }
   if (relative === "") {
@@ -211,7 +213,7 @@ export async function openVerifiedDirChain(
   }
   const normalized = path.resolve(absolutePath);
   const parentDirPath = path.dirname(normalized);
-  const relative = path.relative(path.resolve(rootInfo.rootPath), parentDirPath);
+  const relative = relativePathInsideRoot(path.resolve(rootInfo.rootPath), parentDirPath) ?? "";
   const parts = relative === "" ? [] : relative.split(path.sep).filter(Boolean);
 
   const dirHandles: FileHandle[] = [];
@@ -301,7 +303,7 @@ export async function assertRealpathContainedInSyncRoot(
   if (!rootInfo) {
     throw new PathVerificationError(`Unsupported sync key: ${syncKey}`);
   }
-  const targetReal = await fs.realpath(absolutePath).catch(() => path.resolve(absolutePath));
+  const targetReal = await realpathNearestExisting(absolutePath);
   if (!isRealpathInsideRoot(targetReal, rootInfo.rootReal)) {
     throw new PathVerificationError(`Path escaped sync root after verification: ${absolutePath}`);
   }

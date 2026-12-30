@@ -163,7 +163,12 @@ async function setupCursorHomeLayout(homeRoot: string): Promise<{
   globalStateDb: string;
   workspaceStateDb: string;
 }> {
-  const cursorUser = path.join(homeRoot, ".config", "Cursor", "User");
+  const cursorUser =
+    process.platform === "darwin"
+      ? path.join(homeRoot, "Library", "Application Support", "Cursor", "User")
+      : process.platform === "win32"
+        ? path.join(homeRoot, "AppData", "Roaming", "Cursor", "User")
+        : path.join(homeRoot, ".config", "Cursor", "User");
   const globalStateDb = path.join(cursorUser, "globalStorage", "state.vscdb");
   const wsDir = path.join(cursorUser, "workspaceStorage", WS_STORAGE_ID);
   const workspaceStateDb = path.join(wsDir, "state.vscdb");

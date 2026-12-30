@@ -111,6 +111,11 @@ describe("chat-import-activate-watcher", () => {
     expect(activationWorkspaceMatches(`${FIXTURE_REPO}/`, folders)).toBe(true);
     expect(activationWorkspaceMatches(OTHER_REPO, folders)).toBe(false);
     expect(activationWorkspaceMatches(FIXTURE_REPO, undefined)).toBe(false);
+    if (process.platform === "darwin" || process.platform === "win32") {
+      expect(
+        activationWorkspaceMatches(FIXTURE_REPO.toUpperCase(), folders)
+      ).toBe(true);
+    }
   });
 
   it("loadPendingManifest reads staged pending.json", async () => {
