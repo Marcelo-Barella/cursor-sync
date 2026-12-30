@@ -56,7 +56,9 @@ class WorkspaceResolved:
 
 def folder_to_project_key(folder_fs_path: str) -> str:
     normalized = resolve_folder_path(folder_fs_path).replace("\\", "/")
-    return re.sub(r"^([A-Za-z]):", r"\1", normalized).strip("/").replace("/", "-")
+    normalized = re.sub(r"^([A-Za-z]):", r"\1", normalized)
+    normalized = normalized.lstrip("/")
+    return normalized.replace("/", "-")
 
 
 def state_db_path(workspace_storage_id: str) -> Path:

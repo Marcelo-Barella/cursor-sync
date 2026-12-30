@@ -135,6 +135,20 @@ export async function clearPersistedAuthHandoff(
   await context.globalState.update(PENDING_AUTH_HANDOFF_STATE_KEY, undefined);
 }
 
+async function clearPersistedAuthHandoffIfNonce(
+  context: vscode.ExtensionContext,
+  nonce: string
+): Promise<void> {
+  const trimmed = nonce.trim();
+  if (pendingAuthHandoff?.nonce === trimmed) {
+    pendingAuthHandoff = undefined;
+  }
+  const onDisk = context.globalState.get<PendingAuthHandoff>(PENDING_AUTH_HANDOFF_STATE_KEY);
+  if (onDisk?.nonce === trimmed) {
+    await context.globalState.update(PENDING_AUTH_HANDOFF_STATE_KEY, undefined);
+  }
+}
+
 export async function resolveAuthRedirectUriForCodeExchange(
   context: vscode.ExtensionContext
 ): Promise<string> {
@@ -722,9 +736,10 @@ async function handleAuthCallbackUri(
   if (!stateResult.ok) {
     if (
       context.globalState &&
-      stateResult.message === "Login state expired. Start sign-in again."
+      stateResult.message === "Login state expired. Start sign-in again." &&
+      receivedState
     ) {
-      void clearPersistedAuthHandoff(context);
+      await clearPersistedAuthHandoffIfNonce(context, receivedState);
     }
     vscode.window.showErrorMessage(stateResult.message);
     return;

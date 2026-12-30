@@ -115,8 +115,25 @@ describe.runIf(process.platform === "win32")("Windows chat platform behavior", (
     expect(folderPathFromWorkspaceUri("file:///home/user/proj")).toBe("/home/user/proj");
   });
 
-  it("builds a project key that is a legal directory name", () => {
+  it("builds a project key that is a legal directory name", async () => {
     expect(folderToProjectKey("C:\\Users\\me\\repo")).toBe("C-Users-me-repo");
+    expect(folderToProjectKey("C:\\")).toBe("C-");
+    const { exitCode, stdout } = await spawnPython3Capture({
+      args: [
+        "-c",
+        [
+          "import sys",
+          "sys.path.insert(0, sys.argv[1])",
+          "from transport_chat import folder_to_project_key",
+          "print(folder_to_project_key(sys.argv[2]))",
+        ].join("\n"),
+        SCRIPTS_DIR,
+        "C:\\",
+      ],
+      env: transportChatSubprocessEnv(),
+    });
+    expect(exitCode).toBe(0);
+    expect(stdout.trim()).toBe("C-");
   });
 
   it("resolves the same workspace context in TypeScript and Python", async () => {

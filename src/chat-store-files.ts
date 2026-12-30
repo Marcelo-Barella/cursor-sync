@@ -63,14 +63,23 @@ export async function renameWhenUnlocked(source: string, dest: string): Promise<
   await fs.rename(source, dest);
 }
 
+export function storeDbReplaceTempPath(storeDbPath: string): string {
+  return `${storeDbPath}.replace.tmp`;
+}
+
 export async function writeStoreDbReplacing(
   storeDbPath: string,
   content: Buffer
 ): Promise<void> {
   await fs.mkdir(path.dirname(storeDbPath), { recursive: true });
-  const tmpPath = `${storeDbPath}.replace.tmp`;
+  const tmpPath = storeDbReplaceTempPath(storeDbPath);
   await fs.writeFile(tmpPath, content);
-  await renameWhenUnlocked(tmpPath, storeDbPath);
+  try {
+    await renameWhenUnlocked(tmpPath, storeDbPath);
+  } catch (error) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
   await removeStoreDbSidecars(storeDbPath);
 }
 

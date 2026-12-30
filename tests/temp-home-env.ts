@@ -20,7 +20,11 @@ export function useTempHomeEnv(home: string): () => void {
 }
 
 export function cursorUserDirUnderHome(home: string): string {
-  return process.platform === "win32"
-    ? path.join(home, "AppData", "Roaming", "Cursor", "User")
-    : path.join(home, ".config", "Cursor", "User");
+  if (process.platform === "win32") {
+    return path.join(home, "AppData", "Roaming", "Cursor", "User");
+  }
+  if (process.platform === "darwin") {
+    return path.join(home, "Library", "Application Support", "Cursor", "User");
+  }
+  return path.join(home, ".config", "Cursor", "User");
 }

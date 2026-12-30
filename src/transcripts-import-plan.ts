@@ -19,6 +19,7 @@ import {
   isWindowsFileLockError,
   renameWhenUnlocked,
   storeDbOpenWalBlockedMessage,
+  storeDbReplaceTempPath,
   writeStoreDbReplacing,
 } from "./chat-store-files.js";
 import type {
@@ -397,6 +398,9 @@ export async function applyRestoreOperations(
         `[${new Date().toISOString()}] Transcript write failed for ${operation.absolutePath}: ${error instanceof Error ? error.message : String(error)}`
       );
       await fs.rm(`${operation.absolutePath}.tmp`, { force: true }).catch(() => undefined);
+      if (operation.kind === "store") {
+        await fs.rm(storeDbReplaceTempPath(operation.absolutePath), { force: true }).catch(() => undefined);
+      }
       await rollbackFromBackup(backupEntries);
       await Promise.all(
         createdPaths.map((createdPath) => fs.rm(createdPath, { force: true }).catch(() => undefined))
