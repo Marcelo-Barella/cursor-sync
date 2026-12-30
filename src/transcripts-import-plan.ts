@@ -15,6 +15,7 @@ import {
 } from "./transcript-bundle.js";
 import { accessPathOutcome } from "./transcripts-sqlite.js";
 import { resolveChatsRoot } from "./transcripts-cursor-paths.js";
+import { removeStoreDbSidecars } from "./chat-store-files.js";
 import type {
   DelayedWritebackHandle,
   ExportConversationState,
@@ -331,7 +332,13 @@ export async function applyRestoreOperations(
     }
   }
 
-  const { entries: backupEntries } = await createBackup(context, existingPaths);
+  const storePaths = operations
+    .filter((operation) => operation.kind === "store")
+    .map((operation) => operation.absolutePath);
+  const { entries: backupEntries } = await createBackup(context, [
+    ...existingPaths,
+    ...storePaths.map((storePath) => `${storePath}-wal`),
+  ]);
 
   let writtenCount = 0;
 
@@ -341,6 +348,9 @@ export async function applyRestoreOperations(
       await fs.mkdir(path.dirname(operation.absolutePath), { recursive: true });
       const tmpPath = `${operation.absolutePath}.tmp`;
       await fs.writeFile(tmpPath, operation.content);
+      if (operation.kind === "store") {
+        await removeStoreDbSidecars(operation.absolutePath);
+      }
       await fs.rename(tmpPath, operation.absolutePath);
       writtenCount += 1;
     } catch (error) {

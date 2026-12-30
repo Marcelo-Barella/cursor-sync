@@ -18,6 +18,7 @@ import {
   runWalCheckpointFull,
 } from "./sync-engine-ops.js";
 import { validateWorkspaceKeysForImport } from "./chat-id-sync.js";
+import { removeStoreDbSidecars } from "./chat-store-files.js";
 
 const { resolveChatsRoot } = __chatPersistenceInternals;
 
@@ -269,9 +270,9 @@ export async function executeFinalizeStateReconciliation(
     return;
   }
 
-  const backupPaths: string[] = [bundle.stateVscdbLive];
+  const backupPaths: string[] = [bundle.stateVscdbLive, `${bundle.stateVscdbLive}-wal`];
   for (const s of bundle.storeReplacements) {
-    backupPaths.push(s.livePath);
+    backupPaths.push(s.livePath, `${s.livePath}-wal`);
   }
   const { entries: backupEntries } = await createBackup(context, backupPaths);
 
@@ -282,6 +283,7 @@ export async function executeFinalizeStateReconciliation(
 
     for (const pair of bundle.storeReplacements) {
       await fs.mkdir(path.dirname(pair.livePath), { recursive: true });
+      await removeStoreDbSidecars(pair.livePath);
       await replaceFileWithRetries(pair.shadowPath, pair.livePath);
     }
   } catch (e) {
