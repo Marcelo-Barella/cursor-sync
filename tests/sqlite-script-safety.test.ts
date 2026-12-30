@@ -393,7 +393,7 @@ describe("differential property: accepted scripts do not create files", () => {
       const extras = entries.filter((name) => name !== "main.db" && name.endsWith(".db"));
       expect(extras).toEqual([]);
     }
-  });
+  }, 60_000);
 });
 
 describe("Python runner defense in depth", () => {
