@@ -15,7 +15,10 @@ import {
 } from "./transcript-bundle.js";
 import { accessPathOutcome } from "./transcripts-sqlite.js";
 import { resolveChatsRoot } from "./transcripts-cursor-paths.js";
-import { removeStoreDbSidecars } from "./chat-store-files.js";
+import {
+  storeDbOpenWalBlockedMessage,
+  writeStoreDbReplacing,
+} from "./chat-store-files.js";
 import type {
   DelayedWritebackHandle,
   ExportConversationState,
@@ -363,18 +366,29 @@ export async function applyRestoreOperations(
     };
   }
 
+  for (const storePath of storePaths) {
+    if (!existingPaths.includes(storePath)) {
+      continue;
+    }
+    const blocked = await storeDbOpenWalBlockedMessage(storePath);
+    if (blocked) {
+      return { ok: false, message: blocked };
+    }
+  }
+
   let writtenCount = 0;
 
   for (let i = 0; i < operations.length; i += 1) {
     const operation = operations[i]!;
     try {
       await fs.mkdir(path.dirname(operation.absolutePath), { recursive: true });
-      const tmpPath = `${operation.absolutePath}.tmp`;
-      await fs.writeFile(tmpPath, operation.content);
       if (operation.kind === "store") {
-        await removeStoreDbSidecars(operation.absolutePath);
+        await writeStoreDbReplacing(operation.absolutePath, operation.content);
+      } else {
+        const tmpPath = `${operation.absolutePath}.tmp`;
+        await fs.writeFile(tmpPath, operation.content);
+        await fs.rename(tmpPath, operation.absolutePath);
       }
-      await fs.rename(tmpPath, operation.absolutePath);
       writtenCount += 1;
     } catch (error) {
       logger.appendLine(

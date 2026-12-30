@@ -19,6 +19,38 @@ export async function removeStoreDbSidecars(storeDbPath: string): Promise<void> 
   }
 }
 
+const STORE_DB_OPEN_WAL_MESSAGE =
+  "Chat store.db has unmerged changes and may still be open in Cursor. Close the chat or quit Cursor, then retry.";
+
+export async function storeDbOpenWalBlockedMessage(
+  storeDbPath: string
+): Promise<string | undefined> {
+  if (!(await sqliteWalHasContent(storeDbPath))) {
+    return undefined;
+  }
+  const tmpDir = await fs.mkdtemp(path.join(systemTmpDir(), "cursor-sync-store-guard-"));
+  const tmpPath = path.join(tmpDir, "store.db");
+  try {
+    await backupSqliteDb(storeDbPath, tmpPath);
+    return undefined;
+  } catch {
+    return STORE_DB_OPEN_WAL_MESSAGE;
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+}
+
+export async function writeStoreDbReplacing(
+  storeDbPath: string,
+  content: Buffer
+): Promise<void> {
+  await fs.mkdir(path.dirname(storeDbPath), { recursive: true });
+  const tmpPath = `${storeDbPath}.replace.tmp`;
+  await fs.writeFile(tmpPath, content);
+  await fs.rename(tmpPath, storeDbPath);
+  await removeStoreDbSidecars(storeDbPath);
+}
+
 export async function readStoreDbSnapshot(storeDbPath: string): Promise<StoreDbSnapshot> {
   if (!(await sqliteWalHasContent(storeDbPath))) {
     return { content: await fs.readFile(storeDbPath) };

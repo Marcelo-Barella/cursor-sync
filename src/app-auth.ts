@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { nodeProcessArgv } from "./os-runtime.js";
 import * as vscode from "vscode";
 import {
@@ -21,6 +21,10 @@ const LOGOUT_SECRET_STORAGE_TIMEOUT_MS = 10_000;
 export const PENDING_SECRET_CLEAR_KEY = "cursorSync.appSession.pendingSecretClear";
 export const PENDING_SECRET_CLEAR_TOKEN_KEY =
   "cursorSync.appSession.pendingSecretClearExpectedToken";
+
+function sessionTokenFingerprint(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
 
 class SecretStorageTimeoutError extends Error {
   constructor() {
@@ -504,7 +508,10 @@ export async function clearAppSessionForLogout(
         if (err instanceof SecretStorageTimeoutError) {
           inMemoryAppSession = undefined;
           await context.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
-          await context.globalState.update(PENDING_SECRET_CLEAR_TOKEN_KEY, stored);
+          await context.globalState.update(
+            PENDING_SECRET_CLEAR_TOKEN_KEY,
+            sessionTokenFingerprint(stored)
+          );
           vscode.window.showWarningMessage(
             "Cursor Sync cleared your session locally, but secure storage is still busy. It will retry clearing the saved login on the next start."
           );
@@ -555,7 +562,7 @@ async function pendingSecretRetryShouldAbort(
     const current = await withSecretStorageTimeout(
       context.secrets.get(APP_SESSION_SECRET)
     );
-    if (current && current !== expectedToken) {
+    if (current && sessionTokenFingerprint(current) !== expectedToken) {
       await clearPendingSecretClearMark(context);
       return true;
     }

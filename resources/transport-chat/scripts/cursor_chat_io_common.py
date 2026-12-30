@@ -314,9 +314,9 @@ def write_store_db_bytes(store_path: Path, content: bytes) -> None:
     store_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = store_path.with_name(f"{store_path.name}.tmp")
     tmp_path.write_bytes(content)
+    tmp_path.replace(store_path)
     for suffix in ("-wal", "-shm"):
         Path(f"{store_path}{suffix}").unlink(missing_ok=True)
-    tmp_path.replace(store_path)
 
 
 def adopt_folder_spelling_from_workspace_storage(

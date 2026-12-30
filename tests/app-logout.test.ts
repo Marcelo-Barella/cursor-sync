@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
 import { readFileSync } from "node:fs";
@@ -326,7 +327,9 @@ describe("darwin logout keychain", () => {
 
     expect(await getAppSession(ctx as never)).toBeUndefined();
     expect(ctx._state[PENDING_SECRET_CLEAR_KEY]).toBe(true);
-    expect(ctx._state["cursorSync.appSession.pendingSecretClearExpectedToken"]).toBe(token);
+    expect(ctx._state["cursorSync.appSession.pendingSecretClearExpectedToken"]).toBe(
+      createHash("sha256").update(token, "utf8").digest("hex")
+    );
     expect(showWarningMessageMock).toHaveBeenCalledWith(
       "Cursor Sync cleared your session locally, but secure storage is still busy. It will retry clearing the saved login on the next start."
     );
@@ -389,7 +392,10 @@ describe("darwin logout keychain", () => {
     const ctx = makeContext();
     await ctx.secrets.store(APP_SESSION_SECRET, stale);
     await ctx.globalState.update(PENDING_SECRET_CLEAR_KEY, true);
-    await ctx.globalState.update(PENDING_SECRET_CLEAR_TOKEN_KEY, stale);
+    await ctx.globalState.update(
+      PENDING_SECRET_CLEAR_TOKEN_KEY,
+      createHash("sha256").update(stale, "utf8").digest("hex")
+    );
 
     await setAppSession(ctx as never, fresh);
     await retryPendingSecretClearOnActivate(ctx as never);

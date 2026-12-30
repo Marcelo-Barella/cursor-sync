@@ -304,7 +304,11 @@ export async function activateExistingChat(
     const stat = await fs.stat(storeDbPath);
     storeDbExists = stat.isFile();
     if (storeDbExists) {
-      const { content: storeBytes } = await readStoreDbSnapshot(storeDbPath);
+      const { content: storeBytes, warning: storeWarning } = await readStoreDbSnapshot(storeDbPath);
+      if (storeWarning) {
+        await vscode.window.showWarningMessage(storeWarning);
+        return { ok: false, stagedOnly: false };
+      }
       const storeIndex = await decodeStoreDbIndex(storeBytes);
       storeBlobCount = storeIndex.blobCount;
       const meta = storeMetaRecord(storeIndex);
